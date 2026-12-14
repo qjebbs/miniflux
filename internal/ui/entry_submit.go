@@ -14,14 +14,12 @@ import (
 	"miniflux.app/v2/internal/http/request"
 	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/ui/form"
-	"miniflux.app/v2/internal/ui/session"
 	"miniflux.app/v2/internal/ui/view"
 )
 
 func (h *handler) submitEntry(w http.ResponseWriter, r *http.Request) {
 	nsfw := request.IsNSFWEnabled(r)
-	sess := session.New(h.store, request.SessionID(r))
-	v := view.New(h.tpl, r, sess)
+	v := view.New(h.tpl, r)
 
 	user, err := h.store.UserByID(request.UserID(r))
 	if err != nil {

@@ -115,8 +115,13 @@ func (h *handler) getCategoriesHandler(w http.ResponseWriter, r *http.Request) {
 	includeCounts := request.QueryStringParam(r, "counts", "false")
 
 	if includeCounts == "true" {
+		user, userErr := h.store.UserByID(request.UserID(r))
+		if userErr != nil {
+			response.JSONServerError(w, r, userErr)
+			return
+		}
 		nsfw := request.IsNSFWEnabled(r)
-		categories, err = h.store.CategoriesWithFeedCount(request.UserID(r), nsfw)
+		categories, err = h.store.CategoriesWithFeedCount(user.ID, user.CategoriesSortingOrder, nsfw)
 	} else {
 		categories, err = h.store.Categories(request.UserID(r))
 	}

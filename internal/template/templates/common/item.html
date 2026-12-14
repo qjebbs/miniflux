@@ -27,7 +27,7 @@
     {{ template "item_meta" . }}
     {{ if and (eq .view "masonry") (ne .entry.CoverImage "") }}
     <div class="thumbnail">
-        <a target="_blank" data-set-read="{{ .user.MarkReadOnView }}" data-no-request="true" href="{{ .href }}">
+        <a target="_blank" data-set-read="{{ .user.MarkReadOnView }}" data-no-request="true" href="{{ .href }}" {{ if and .user.AlwaysOpenExternalLinks .user.OpenExternalLinksInNewTab }}target="_blank"{{ end }}>
             <div class="image">
                 <img class="lazy" 
                     src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" 

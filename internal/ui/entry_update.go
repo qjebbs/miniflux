@@ -19,7 +19,6 @@ import (
 	"miniflux.app/v2/internal/http/request"
 	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/ui/form"
-	"miniflux.app/v2/internal/ui/session"
 	"miniflux.app/v2/internal/ui/view"
 )
 
@@ -47,8 +46,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 	entryForm.Content = sanitizer.SanitizeHTML(entryForm.URL, entryForm.Content, &sanitizer.SanitizerOptions{OpenLinksInNewTab: user.OpenExternalLinksInNewTab})
 
 	nsfw := request.IsNSFWEnabled(r)
-	sess := session.New(h.store, request.SessionID(r))
-	view := view.New(h.tpl, r, sess)
+	view := view.New(h.tpl, r)
 	view.Set("form", entryForm)
 	view.Set("feeds", feeds)
 	view.Set("user", user)

@@ -78,7 +78,7 @@ func (h *handler) showWebManifest(w http.ResponseWriter, r *http.Request) {
 		labelSearchMenu = printer.Print("menu.search")
 		labelSettingsMenu = printer.Print("menu.settings")
 	}
-	themeColor := model.ThemeColor(request.UserTheme(r), "light")
+	themeColor := model.ThemeColor(request.WebSession(r).Theme(), "light")
 	getIconURL := func(filename string) string {
 		if value, ok := static.BinaryBundles[filename]; ok {
 			return h.iconPath(filename) + "?checksum=" + url.QueryEscape(value.Checksum)

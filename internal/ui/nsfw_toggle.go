@@ -9,15 +9,17 @@ import (
 
 	"miniflux.app/v2/internal/http/request"
 	"miniflux.app/v2/internal/http/response"
-	"miniflux.app/v2/internal/ui/session"
 )
 
 func (h *handler) toggleNSFW(w http.ResponseWriter, r *http.Request) {
-	sess := session.New(h.store, request.SessionID(r))
+	if request.WebSession(r) == nil {
+		response.JSONUnauthorized(w, r)
+		return
+	}
 	if request.IsNSFWEnabled(r) {
-		sess.SetNSFW("show")
+		request.WebSession(r).SetNSFW("show")
 	} else {
-		sess.SetNSFW("hide")
+		request.WebSession(r).SetNSFW("hide")
 	}
 	response.JSON(w, r, "OK")
 }

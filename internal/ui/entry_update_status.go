@@ -25,14 +25,12 @@ func (h *handler) updateEntriesStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := request.UserID(r)
-	err := h.store.SetEntriesStatus(userID, entriesStatusUpdateRequest.EntryIDs, entriesStatusUpdateRequest.Status)
+	nsfw := request.IsNSFWEnabled(r)
+	count, err := h.store.SetEntriesStatusAndCountVisible(request.UserID(r), entriesStatusUpdateRequest.EntryIDs, entriesStatusUpdateRequest.Status, nsfw)
 	if err != nil {
 		response.JSONServerError(w, r, err)
 		return
 	}
-	nsfw := request.IsNSFWEnabled(r)
-	count := h.store.CountUnreadEntries(userID, nsfw)
 
 	response.JSON(w, r, count)
 }

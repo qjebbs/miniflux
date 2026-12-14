@@ -4,10 +4,33 @@
 package parser // import "miniflux.app/v2/internal/reader/parser"
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
+
+	"golang.org/x/text/encoding/unicode"
 )
+
+func TestParseFeedWithUTF16Encoding(t *testing.T) {
+	document := `<?xml version="1.0" encoding="utf-16"?><rss version="2.0"><channel><title>Título</title><item><title>i</title></item></channel></rss>`
+	data, err := unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewEncoder().Bytes([]byte(document))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	feed, err := ParseFeed("https://example.org/", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if feed.Title != "Título" {
+		t.Errorf(`Incorrect feed title, got: %q`, feed.Title)
+	}
+	if len(feed.Entries) != 1 {
+		t.Errorf(`Incorrect number of entries, got: %d`, len(feed.Entries))
+	}
+}
 
 func BenchmarkParse(b *testing.B) {
 	var testCases = map[string][]string{
@@ -374,6 +397,38 @@ func TestParseJsonFeedWithRelativeURL(t *testing.T) {
 	}
 
 	if feed.Entries[0].URL != "https://example.org/blog/article.html" {
+		t.Errorf("Incorrect entry URL, got: %s", feed.Entries[0].URL)
+	}
+}
+
+func TestParseJsonFeedWithUTF8BOM(t *testing.T) {
+	data := "\xEF\xBB\xBF" + `{
+		"version": "https://jsonfeed.org/version/1.1",
+		"title": "My Example Feed",
+		"home_page_url": "https://example.org/",
+		"items": [
+			{
+				"id": "1",
+				"content_text": "Hello, world!",
+				"url": "https://example.org/initial-post"
+			}
+		]
+	}`
+
+	feed, err := ParseFeed("https://example.org/feed.json", strings.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if feed.Title != "My Example Feed" {
+		t.Errorf("Incorrect title, got: %s", feed.Title)
+	}
+
+	if len(feed.Entries) != 1 {
+		t.Fatalf("Incorrect number of entries, got: %d", len(feed.Entries))
+	}
+
+	if feed.Entries[0].URL != "https://example.org/initial-post" {
 		t.Errorf("Incorrect entry URL, got: %s", feed.Entries[0].URL)
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"miniflux.app/v2/internal/config"
-	"miniflux.app/v2/internal/crypto"
 	"miniflux.app/v2/internal/locale"
 	"miniflux.app/v2/internal/mediaproxy"
 	"miniflux.app/v2/internal/model"
@@ -27,14 +26,19 @@ import (
 )
 
 type funcMap struct {
-	basePath string
+	basePath  string
+	iconPaths map[string]string
 }
 
 // Map returns a map of template functions that are compiled during template parsing.
 func (f *funcMap) Map() template.FuncMap {
+	// Pre-compute every icon URL once, as iconPath is called a lot during pages rendering.
+	f.iconPaths = make(map[string]string, len(static.BinaryBundles))
+	for filename, bundle := range static.BinaryBundles {
+		f.iconPaths[filename] = f.basePath + "/icon/" + bundle.Checksum + "/" + filename
+	}
 	return template.FuncMap{
 		"contains":         strings.Contains,
-		"csp":              csp,
 		"startsWith":       strings.HasPrefix,
 		"formatFileSize":   formatFileSize,
 		"dict":             dict,
@@ -44,6 +48,7 @@ func (f *funcMap) Map() template.FuncMap {
 		"apiEnabled":       config.Opts.HasAPI,
 		"rootURL":          config.Opts.RootURL,
 		"disableLocalAuth": config.Opts.DisableLocalAuth,
+		"webAuthnEnabled":  config.Opts.WebAuthn,
 		"oidcProviderName": config.Opts.OAuth2OIDCProviderName,
 		"hasOAuth2Provider": func(provider string) bool {
 			return config.Opts.OAuth2Provider() == provider
@@ -99,12 +104,9 @@ func (f *funcMap) Map() template.FuncMap {
 		"theme_color": model.ThemeColor,
 		"iconPath":    f.iconPath,
 		"icon":        f.iconFunc(),
-		"nonce": func() string {
-			return crypto.GenerateRandomStringHex(16)
-		},
-		"deRef":     func(i *int) int { return *i },
-		"duration":  duration,
-		"urlEncode": url.PathEscape,
+		"deRef":       func(i *int) int { return *i },
+		"duration":    duration,
+		"urlEncode":   url.PathEscape,
 		"subtract": func(a, b int) int {
 			return a - b
 		},
@@ -164,10 +166,7 @@ func (f *funcMap) Map() template.FuncMap {
 }
 
 func (f *funcMap) iconPath(filename string) string {
-	if bundle, ok := static.BinaryBundles[filename]; ok {
-		return fmt.Sprintf("%s/icon/%s/%s", f.basePath, bundle.Checksum, filename)
-	}
-	return fmt.Sprintf("%s/icon/_/%s", f.basePath, filename)
+	return f.iconPaths[filename]
 }
 
 func (f *funcMap) iconFunc() func(string) template.HTML {
@@ -179,41 +178,6 @@ func (f *funcMap) iconFunc() func(string) template.HTML {
 	return func(iconName string) template.HTML {
 		return template.HTML(prefix + iconName + suffix)
 	}
-}
-
-func csp(user *model.User, nonce string) string {
-	policies := map[string]string{
-		"default-src":               "'none'",
-		"frame-src":                 "*",
-		"img-src":                   "* data:",
-		"manifest-src":              "'self'",
-		"media-src":                 "*",
-		"require-trusted-types-for": "'script'",
-		"script-src":                "'nonce-" + nonce + "' 'strict-dynamic'",
-		"style-src":                 "'nonce-" + nonce + "'",
-		"trusted-types":             "html url",
-		"connect-src":               "'self'",
-	}
-
-	if user != nil {
-		if user.ExternalFontHosts != "" {
-			policies["font-src"] = user.ExternalFontHosts
-			if user.Stylesheet != "" {
-				policies["style-src"] += " " + user.ExternalFontHosts
-			}
-		}
-	}
-
-	var policy strings.Builder
-	policy.Grow(350)
-	for key, value := range policies {
-		policy.WriteString(key)
-		policy.WriteString(" ")
-		policy.WriteString(value)
-		policy.WriteString("; ")
-	}
-
-	return `<meta http-equiv="Content-Security-Policy" content="` + policy.String() + `">`
 }
 
 func dict(values ...any) (map[string]any, error) {

@@ -4,6 +4,7 @@
 package config // import "miniflux.app/v2/internal/config"
 
 import (
+	"errors"
 	"maps"
 	"net"
 	"net/url"
@@ -36,17 +37,17 @@ const (
 
 type configValue struct {
 	parsedStringValue string
-	parsedBoolValue   bool
 	parsedIntValue    int
 	parsedInt64Value  int64
 	parsedDuration    time.Duration
 	parsedStringList  []string
 	parsedURLValue    *url.URL
 	parsedBytesValue  []byte
+	parsedBoolValue   bool
 
 	rawValue  string
-	valueType configvalueType
 	secret    bool
+	valueType configvalueType
 	targetKey string
 
 	validator func(string) error
@@ -224,6 +225,11 @@ func NewConfigOptions() *configOptions {
 				rawValue:        "0",
 				valueType:       boolType,
 			},
+			"FETCHER_ALLOW_PRIVATE_FEED_PROXY": {
+				parsedBoolValue: false,
+				rawValue:        "0",
+				valueType:       boolType,
+			},
 			"FETCH_BILIBILI_WATCH_TIME": {
 				parsedBoolValue: false,
 				rawValue:        "0",
@@ -284,6 +290,14 @@ func NewConfigOptions() *configOptions {
 				parsedStringValue: "",
 				rawValue:          "",
 				valueType:         stringType,
+			},
+			"HTTP_SERVER_MAX_BODY_SIZE": {
+				parsedInt64Value: 15,
+				rawValue:         "15",
+				valueType:        int64Type,
+				validator: func(rawValue string) error {
+					return validateGreaterOrEqualThan(rawValue, 1)
+				},
 			},
 			"HTTP_SERVER_TIMEOUT": {
 				parsedDuration: 300 * time.Second,
@@ -383,7 +397,11 @@ func NewConfigOptions() *configOptions {
 				rawValue:         "image",
 				valueType:        stringListType,
 				validator: func(rawValue string) error {
-					return validateListChoices(strings.Split(rawValue, ","), []string{"image", "video", "audio"})
+					resourceTypes := parseStringListValue(rawValue, nil)
+					if len(resourceTypes) == 0 {
+						return errors.New("at least one resource type is required")
+					}
+					return validateListChoices(resourceTypes, []string{"image", "video", "audio"})
 				},
 			},
 			"METRICS_ALLOWED_NETWORKS": {
@@ -427,6 +445,16 @@ func NewConfigOptions() *configOptions {
 				valueType:         secretFileType,
 				targetKey:         "METRICS_USERNAME",
 			},
+			"OAUTH2_ADDITIONAL_SCOPES": {
+				parsedStringList: []string{},
+				rawValue:         "",
+				valueType:        stringListType,
+			},
+			"OAUTH2_ADMIN_GROUP": {
+				parsedStringValue: "",
+				rawValue:          "",
+				valueType:         stringType,
+			},
 			"OAUTH2_CLIENT_ID": {
 				parsedStringValue: "",
 				rawValue:          "",
@@ -450,6 +478,11 @@ func NewConfigOptions() *configOptions {
 				rawValue:          "",
 				valueType:         secretFileType,
 				targetKey:         "OAUTH2_CLIENT_SECRET",
+			},
+			"OAUTH2_GROUP_CLAIM": {
+				parsedStringValue: "",
+				rawValue:          "",
+				valueType:         stringType,
 			},
 			"OAUTH2_OIDC_DISCOVERY_ENDPOINT": {
 				parsedStringValue: "",
@@ -528,6 +561,9 @@ func NewConfigOptions() *configOptions {
 				parsedIntValue: 1,
 				rawValue:       "1",
 				valueType:      intType,
+				validator: func(rawValue string) error {
+					return validateGreaterOrEqualThan(rawValue, 1)
+				},
 			},
 			"SCHEDULER_ENTRY_FREQUENCY_MAX_INTERVAL": {
 				parsedDuration: 24 * time.Hour,
@@ -566,7 +602,11 @@ func NewConfigOptions() *configOptions {
 				rawValue:         "",
 				valueType:        stringListType,
 				validator: func(rawValue string) error {
-					for ip := range strings.SplitSeq(rawValue, ",") {
+					networks := parseStringListValue(rawValue, nil)
+					if len(networks) == 0 {
+						return errors.New("at least one CIDR notation network is required")
+					}
+					for _, ip := range networks {
 						if _, _, err := net.ParseCIDR(ip); err != nil {
 							return err
 						}
@@ -810,6 +850,10 @@ func (c *configOptions) HTTPClientUserAgent() string {
 	return defaultHTTPClientUserAgent
 }
 
+func (c *configOptions) HTTPServerMaxBodySize() int64 {
+	return c.options["HTTP_SERVER_MAX_BODY_SIZE"].parsedInt64Value * 1024 * 1024
+}
+
 func (c *configOptions) HTTPServerTimeout() time.Duration {
 	return c.options["HTTP_SERVER_TIMEOUT"].parsedDuration
 }
@@ -820,6 +864,10 @@ func (c *configOptions) HTTPS() bool {
 
 func (c *configOptions) FetcherAllowPrivateNetworks() bool {
 	return c.options["FETCHER_ALLOW_PRIVATE_NETWORKS"].parsedBoolValue
+}
+
+func (c *configOptions) FetcherAllowPrivateFeedProxy() bool {
+	return c.options["FETCHER_ALLOW_PRIVATE_FEED_PROXY"].parsedBoolValue
 }
 
 func (c *configOptions) IntegrationAllowPrivateNetworks() bool {
@@ -915,6 +963,18 @@ func (c *configOptions) MetricsRefreshInterval() time.Duration {
 
 func (c *configOptions) MetricsUsername() string {
 	return c.options["METRICS_USERNAME"].parsedStringValue
+}
+
+func (c *configOptions) Oauth2GroupClaim() string {
+	return c.options["OAUTH2_GROUP_CLAIM"].parsedStringValue
+}
+
+func (c *configOptions) Oauth2AdditionalScopes() []string {
+	return c.options["OAUTH2_ADDITIONAL_SCOPES"].parsedStringList
+}
+
+func (c *configOptions) Oauth2AdminGroup() string {
+	return c.options["OAUTH2_ADMIN_GROUP"].parsedStringValue
 }
 
 func (c *configOptions) OAuth2ClientID() string {

@@ -50,12 +50,13 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 	view.Set("form", entryForm)
 	view.Set("feeds", feeds)
 	view.Set("user", user)
-	view.Set("countUnread", h.store.CountUnreadEntries(user.ID, nsfw))
+	navMetadata, _ := h.store.GetNavMetadata(user.ID, nsfw)
+	view.Set("countUnread", navMetadata.CountUnread)
 	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID, nsfw))
 
 	if err := entryForm.ValidateModification(); err != nil {
 		view.Set("errorMessage", err.Translate(user.Language))
-		response.HTML(w, r, view.Render("edit_entry"))
+		view.HTML(w, r, "edit_entry")
 		return
 	}
 
@@ -84,7 +85,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 					tx.Rollback()
 				}
 				view.Set("errorMessage", err.Error())
-				response.HTML(w, r, view.Render("edit_entry"))
+				view.HTML(w, r, "edit_entry")
 				return
 			}
 			_ = h.store.ToggleStarred(entry.UserID, entry.ID)
@@ -95,12 +96,12 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 			entry, err = builder.GetEntry()
 			if err != nil {
 				view.Set("errorMessage", err.Error())
-				response.HTML(w, r, view.Render("edit_entry"))
+				view.HTML(w, r, "edit_entry")
 				return
 			}
 			view.Set("errorMessage", locale.NewLocalizedError("error.entry_existed"))
 			view.Set("errorAction", h.routePath("/entry/%d/edit", entry.ID))
-			response.HTML(w, r, view.Render("edit_entry"))
+			view.HTML(w, r, "edit_entry")
 			return
 		}
 		response.HTMLRedirect(w, r, h.routePath("/history/entry/%d", entry.ID))
@@ -126,7 +127,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 	err = h.store.EditEntry(entryForm.Merge(entry))
 	if err != nil {
 		view.Set("errorMessage", err.Error())
-		response.HTML(w, r, view.Render("edit_entry"))
+		view.HTML(w, r, "edit_entry")
 		return
 	}
 

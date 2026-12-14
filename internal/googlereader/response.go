@@ -4,6 +4,7 @@
 package googlereader // import "miniflux.app/v2/internal/googlereader"
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -119,11 +120,25 @@ type contentItemOrigin struct {
 	HTMLUrl  string `json:"htmlUrl"`
 }
 
+// sendErrorResponse responds with 400 when the request caused the error, and with 500 otherwise.
+func sendErrorResponse(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, errEmptyFeedTitle),
+		errors.Is(err, errFeedNotFound),
+		errors.Is(err, errCategoryNotFound),
+		errors.Is(err, errInvalidFeedStream),
+		errors.Is(err, errInvalidSubscription):
+		response.JSONBadRequest(w, r, err)
+	default:
+		response.JSONServerError(w, r, err)
+	}
+}
+
 func sendUnauthorizedResponse(w http.ResponseWriter, r *http.Request) {
-	builder := response.NewBuilder(w, r)
-	builder.WithStatus(http.StatusUnauthorized)
-	builder.WithHeader("X-Reader-Google-Bad-Token", "true")
-	builder.WithHeader("Content-Type", "text/plain; charset=utf-8")
-	builder.WithBodyAsString("Unauthorized")
-	builder.Write()
+	response.NewBuilder(w, r).
+		WithStatus(http.StatusUnauthorized).
+		WithHeader("X-Reader-Google-Bad-Token", "true").
+		WithHeader("Content-Type", "text/plain; charset=utf-8").
+		WithBodyAsString("Unauthorized").
+		Write()
 }

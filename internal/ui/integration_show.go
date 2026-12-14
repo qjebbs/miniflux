@@ -145,6 +145,10 @@ func (h *handler) showIntegrationPage(w http.ResponseWriter, r *http.Request) {
 		PushoverDevice:                   integration.PushoverDevice,
 		PushoverPrefix:                   integration.PushoverPrefix,
 		ArchiveorgEnabled:                integration.ArchiveorgEnabled,
+		GotifyEnabled:                    integration.GotifyEnabled,
+		GotifyURL:                        integration.GotifyURL,
+		GotifyToken:                      integration.GotifyToken,
+		GotifyPriority:                   integration.GotifyPriority,
 	}
 
 	nsfw := request.IsNSFWEnabled(r)
@@ -156,5 +160,5 @@ func (h *handler) showIntegrationPage(w http.ResponseWriter, r *http.Request) {
 	view.Set("countUnread", navMetadata.CountUnread)
 	view.Set("countErrorFeeds", navMetadata.CountErrorFeeds)
 
-	response.HTML(w, r, view.Render("integrations"))
+	view.HTML(w, r, "integrations")
 }

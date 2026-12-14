@@ -6,7 +6,7 @@
     tabindex="-1"
 >
     <header class="item-header" dir="auto">
-        <h2 id="entry-title-{{ .ID }}" span class="item-title">
+        <h2 id="entry-title-{{ .ID }}" span class="item-title" {{ with or .Language .Feed.Language }}lang="{{ . }}"{{ end }}>
             {{ if ne .entry.Feed.Icon.ExternalIconID "" }}
                 <img src="{{ routePath "/feed-icon/%s" .entry.Feed.Icon.ExternalIconID }}" width="16" height="16" loading="lazy" alt="{{ .entry.Feed.Title }}">
             {{ end }}

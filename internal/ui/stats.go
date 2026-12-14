@@ -25,7 +25,7 @@ func (h *handler) showStatPage(w http.ResponseWriter, r *http.Request) {
 	nsfw := request.IsNSFWEnabled(r)
 
 	builder := h.store.NewEntryQueryBuilder(user.ID)
-	builder.WithStatus(model.EntryStatusUnread)
+	builder.WithStatuses(model.EntryStatusUnread)
 	if nsfw {
 		builder.WithoutNSFW()
 	}
@@ -93,5 +93,5 @@ func (h *handler) showStatPage(w http.ResponseWriter, r *http.Request) {
 	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID, nsfw))
 	view.Set("hasSaveEntry", h.store.HasSaveEntry(user.ID))
 
-	response.HTML(w, r, view.Render("stat"))
+	view.HTML(w, r, "stat")
 }

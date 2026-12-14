@@ -31,6 +31,9 @@ var (
 	errFeedNotFound     = errors.New("googlereader: feed not found")
 	errCategoryNotFound = errors.New("googlereader: category not found")
 	errSimultaneously   = fmt.Errorf("googlereader: %s and %s should not be supplied simultaneously", keptUnreadStreamSuffix, readStreamSuffix)
+
+	errInvalidFeedStream   = errors.New("googlereader: invalid feed stream")
+	errInvalidSubscription = errors.New("googlereader: invalid subscription")
 )
 
 // NewHandler returns an http.Handler that handles Google Reader API calls.
@@ -196,28 +199,28 @@ func (h *greaderHandler) editTagHandler(w http.ResponseWriter, r *http.Request) 
 	)
 
 	if err := r.ParseForm(); err != nil {
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 
 	addTags, err := getStreams(r.PostForm[paramTagsAdd], userID)
 	if err != nil {
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 	removeTags, err := getStreams(r.PostForm[paramTagsRemove], userID)
 	if err != nil {
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 	if len(addTags) == 0 && len(removeTags) == 0 {
 		err = errors.New("googlreader: add or/and remove tags should be supplied")
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 	tags, err := checkAndSimplifyTags(addTags, removeTags)
 	if err != nil {
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 
@@ -236,20 +239,19 @@ func (h *greaderHandler) editTagHandler(w http.ResponseWriter, r *http.Request) 
 		slog.Any("tags", tags),
 	)
 
-	builder := h.store.NewEntryQueryBuilder(userID)
-	builder.WithEntryIDs(itemIDs)
-
-	entries, err := builder.GetEntries()
+	entries, err := h.store.NewEntryQueryBuilder(userID).
+		WithEntryIDs(itemIDs...).
+		GetEntries()
 	if err != nil {
 		response.JSONServerError(w, r, err)
 		return
 	}
 
 	n := 0
-	readEntryIDs := make([]int64, 0)
-	unreadEntryIDs := make([]int64, 0)
-	starredEntryIDs := make([]int64, 0)
-	unstarredEntryIDs := make([]int64, 0)
+	var readEntryIDs []int64
+	var unreadEntryIDs []int64
+	var starredEntryIDs []int64
+	var unstarredEntryIDs []int64
 	for _, entry := range entries {
 		if read, exists := tags[ReadStream]; exists {
 			if read && entry.Status == model.EntryStatusUnread {
@@ -343,9 +345,10 @@ func (h *greaderHandler) quickAddHandler(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	requestBuilder := fetcher.NewRequestBuilder()
-	requestBuilder.WithTimeout(config.Opts.HTTPClientTimeout())
-	requestBuilder.WithProxyRotator(proxyrotator.ProxyRotatorInstance)
+	requestBuilder := fetcher.NewRequestBuilder().
+		WithTimeout(config.Opts.HTTPClientTimeout()).
+		WithProxyRotator(proxyrotator.ProxyRotatorInstance).
+		WithUserAgent("", config.Opts.HTTPClientUserAgent())
 
 	var rssBridgeURL string
 	var rssBridgeToken string
@@ -371,7 +374,7 @@ func (h *greaderHandler) quickAddHandler(w http.ResponseWriter, r *http.Request)
 	category := Stream{NoStream, ""}
 	newFeed, err := subscribe(toSubscribe, category, "", h.store, userID)
 	if err != nil {
-		response.JSONServerError(w, r, err)
+		sendErrorResponse(w, r, err)
 		return
 	}
 
@@ -380,7 +383,7 @@ func (h *greaderHandler) quickAddHandler(w http.ResponseWriter, r *http.Request)
 		slog.String("client_ip", clientIP),
 		slog.String("user_agent", r.UserAgent()),
 		slog.Int64("user_id", userID),
-		slog.String("feed_url", newFeed.FeedURL),
+		slog.String("feed_url", urllib.RedactedURL(newFeed.FeedURL)),
 	)
 
 	response.JSON(w, r, quickAddResponse{
@@ -392,11 +395,20 @@ func (h *greaderHandler) quickAddHandler(w http.ResponseWriter, r *http.Request)
 }
 
 func getFeed(stream Stream, store *storage.Storage, userID int64) (*model.Feed, error) {
-	feedID, err := strconv.ParseInt(stream.ID, 10, 64)
+	feedID, err := getFeedID(stream)
 	if err != nil {
 		return nil, err
 	}
 	return store.FeedByID(userID, feedID)
+}
+
+// getFeedID returns the ID of a feed stream, and rejects invalid feed streams.
+func getFeedID(stream Stream) (int64, error) {
+	feedID, err := strconv.ParseInt(stream.ID, 10, 64)
+	if stream.Type != FeedStream || err != nil || feedID <= 0 {
+		return 0, fmt.Errorf("%w: %s", errInvalidFeedStream, stream)
+	}
+	return feedID, nil
 }
 
 func getOrCreateCategory(streamCategory Stream, store *storage.Storage, userID int64) (*model.Category, error) {
@@ -415,7 +427,13 @@ func getOrCreateCategory(streamCategory Stream, store *storage.Storage, userID i
 func subscribe(newFeed Stream, category Stream, title string, store *storage.Storage, userID int64) (*model.Feed, error) {
 	destCategory, err := getOrCreateCategory(category, store, userID)
 	if err != nil {
+		if errors.Is(err, storage.ErrNoCategory) {
+			return nil, errCategoryNotFound
+		}
 		return nil, err
+	}
+	if destCategory == nil {
+		return nil, errCategoryNotFound
 	}
 
 	feedRequest := model.FeedCreationRequest{
@@ -424,7 +442,7 @@ func subscribe(newFeed Stream, category Stream, title string, store *storage.Sto
 	}
 	verr := validator.ValidateFeedCreation(store, userID, &feedRequest)
 	if verr != nil {
-		return nil, verr.Error()
+		return nil, fmt.Errorf("%w: %w", errInvalidSubscription, verr.Error())
 	}
 
 	created, localizedError := mff.CreateFeed(store, userID, &feedRequest)
@@ -446,13 +464,18 @@ func subscribe(newFeed Stream, category Stream, title string, store *storage.Sto
 }
 
 func unsubscribe(streams []Stream, store *storage.Storage, userID int64) error {
+	// Check every stream before removing any feed.
+	feedIDs := make([]int64, 0, len(streams))
 	for _, stream := range streams {
-		feedID, err := strconv.ParseInt(stream.ID, 10, 64)
+		feedID, err := getFeedID(stream)
 		if err != nil {
 			return err
 		}
-		err = store.RemoveFeed(userID, feedID)
-		if err != nil {
+		feedIDs = append(feedIDs, feedID)
+	}
+
+	for _, feedID := range feedIDs {
+		if err := store.RemoveFeed(userID, feedID); err != nil {
 			return err
 		}
 	}
@@ -557,23 +580,19 @@ func (h *greaderHandler) editSubscriptionHandler(w http.ResponseWriter, r *http.
 	case "subscribe":
 		_, err := subscribe(streamIds[0], newLabel, title, h.store, userID)
 		if err != nil {
-			response.JSONServerError(w, r, err)
+			sendErrorResponse(w, r, err)
 			return
 		}
 	case "unsubscribe":
 		err := unsubscribe(streamIds, h.store, userID)
 		if err != nil {
-			response.JSONServerError(w, r, err)
+			sendErrorResponse(w, r, err)
 			return
 		}
 	case "edit":
 		if title != "" {
 			if err := rename(streamIds[0], title, h.store, userID); err != nil {
-				if errors.Is(err, errFeedNotFound) || errors.Is(err, errEmptyFeedTitle) {
-					response.JSONBadRequest(w, r, err)
-				} else {
-					response.JSONServerError(w, r, err)
-				}
+				sendErrorResponse(w, r, err)
 				return
 			}
 		}
@@ -585,11 +604,7 @@ func (h *greaderHandler) editSubscriptionHandler(w http.ResponseWriter, r *http.
 			}
 
 			if err := move(streamIds[0], newLabel, h.store, userID); err != nil {
-				if errors.Is(err, errFeedNotFound) || errors.Is(err, errCategoryNotFound) {
-					response.JSONBadRequest(w, r, err)
-				} else {
-					response.JSONServerError(w, r, err)
-				}
+				sendErrorResponse(w, r, err)
 				return
 			}
 		}
@@ -620,13 +635,13 @@ func (h *greaderHandler) streamItemContentsHandler(w http.ResponseWriter, r *htt
 
 	err := r.ParseForm()
 	if err != nil {
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 
 	requestModifiers, err := parseStreamFilterFromRequest(r)
 	if err != nil {
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 
@@ -649,12 +664,11 @@ func (h *greaderHandler) streamItemContentsHandler(w http.ResponseWriter, r *htt
 		slog.Any("item_ids", itemIDs),
 	)
 
-	builder := h.store.NewEntryQueryBuilder(userID)
-	builder.WithEnclosures()
-	builder.WithEntryIDs(itemIDs)
-	builder.WithSorting(model.DefaultSortingOrder, requestModifiers.SortDirection)
-
-	entries, err := builder.GetEntries()
+	entries, err := h.store.NewEntryQueryBuilder(userID).
+		WithEnclosures().
+		WithEntryIDs(itemIDs...).
+		WithSorting(model.DefaultSortingOrder, requestModifiers.SortDirection).
+		GetEntries()
 	if err != nil {
 		response.JSONServerError(w, r, err)
 		return
@@ -756,6 +770,10 @@ func (h *greaderHandler) disableTagHandler(w http.ResponseWriter, r *http.Reques
 		response.JSONBadRequest(w, r, fmt.Errorf("googlereader: invalid data in %s", paramStreamID))
 		return
 	}
+	if len(streams) == 0 {
+		response.JSONBadRequest(w, r, fmt.Errorf("googlereader: missing %s parameter", paramStreamID))
+		return
+	}
 
 	titles := make([]string, len(streams))
 	for i, stream := range streams {
@@ -767,6 +785,10 @@ func (h *greaderHandler) disableTagHandler(w http.ResponseWriter, r *http.Reques
 	}
 
 	err = h.store.RemoveAndReplaceCategoriesByName(userID, titles)
+	if errors.Is(err, storage.ErrLastCategory) {
+		response.JSONBadRequest(w, r, err)
+		return
+	}
 	if err != nil {
 		response.JSONServerError(w, r, err)
 		return
@@ -919,7 +941,7 @@ func (h *greaderHandler) fallbackHandler(w http.ResponseWriter, r *http.Request)
 	clientIP := request.ClientIP(r)
 
 	slog.Debug("[GoogleReader] API endpoint not implemented yet",
-		slog.Any("url", r.RequestURI),
+		slog.String("url", r.URL.Path),
 		slog.String("client_ip", clientIP),
 		slog.String("user_agent", r.UserAgent()),
 	)
@@ -968,7 +990,7 @@ func (h *greaderHandler) streamItemIDsHandler(w http.ResponseWriter, r *http.Req
 
 	rm, err := parseStreamFilterFromRequest(r)
 	if err != nil {
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 
@@ -980,7 +1002,7 @@ func (h *greaderHandler) streamItemIDsHandler(w http.ResponseWriter, r *http.Req
 	)
 
 	if len(rm.Streams) != 1 {
-		response.JSONServerError(w, r, errors.New("googlereader: only one stream type expected"))
+		response.JSONBadRequest(w, r, errors.New("googlereader: only one stream type expected"))
 		return
 	}
 	switch rm.Streams[0].Type {
@@ -999,7 +1021,7 @@ func (h *greaderHandler) streamItemIDsHandler(w http.ResponseWriter, r *http.Req
 			slog.String("user_agent", r.UserAgent()),
 			slog.Any("stream_type", rm.Streams[0].Type),
 		)
-		response.JSONServerError(w, r, fmt.Errorf("googlereader: unknown stream type %s", rm.Streams[0].Type))
+		response.JSONBadRequest(w, r, fmt.Errorf("googlereader: unknown stream type %s", rm.Streams[0].Type))
 	}
 }
 
@@ -1012,29 +1034,19 @@ func (h *greaderHandler) handleReadingListStreamHandler(w http.ResponseWriter, r
 		slog.String("user_agent", r.UserAgent()),
 	)
 
-	builder := h.store.NewEntryQueryBuilder(rm.UserID)
-	for _, s := range rm.ExcludeTargets {
-		switch s.Type {
-		case ReadStream:
-			builder.WithStatus(model.EntryStatusUnread)
-		default:
-			slog.Warn("[GoogleReader] Unknown ExcludeTargets filter type",
-				slog.String("handler", "handleReadingListStreamHandler"),
-				slog.String("client_ip", clientIP),
-				slog.String("user_agent", r.UserAgent()),
-				slog.Int("filter_type", int(s.Type)),
-			)
-		}
+	builder := h.store.NewEntryQueryBuilder(rm.UserID).
+		WithLimitAndMaximum(rm.Count, model.MaxEntryIDsLimit).
+		WithOffset(rm.Offset).
+		WithSorting(model.DefaultSortingOrder, rm.SortDirection)
+
+	applyStreamFilters(r, builder, rm)
+
+	if rm.StartTime > 0 {
+		builder = builder.AfterPublishedDate(time.Unix(rm.StartTime, 0))
 	}
 
-	builder.WithLimit(rm.Count)
-	builder.WithOffset(rm.Offset)
-	builder.WithSorting(model.DefaultSortingOrder, rm.SortDirection)
-	if rm.StartTime > 0 {
-		builder.AfterPublishedDate(time.Unix(rm.StartTime, 0))
-	}
 	if rm.StopTime > 0 {
-		builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
+		builder = builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
 	}
 
 	itemRefs, continuation, err := getItemRefsAndContinuation(*builder, rm)
@@ -1046,36 +1058,46 @@ func (h *greaderHandler) handleReadingListStreamHandler(w http.ResponseWriter, r
 }
 
 func (h *greaderHandler) handleStarredStreamHandler(w http.ResponseWriter, r *http.Request, rm requestModifiers) {
-	builder := h.store.NewEntryQueryBuilder(rm.UserID)
-	builder.WithStarred(true)
-	builder.WithLimit(rm.Count)
-	builder.WithOffset(rm.Offset)
-	builder.WithSorting(model.DefaultSortingOrder, rm.SortDirection)
+	builder := h.store.NewEntryQueryBuilder(rm.UserID).
+		WithStarred(true).
+		WithLimitAndMaximum(rm.Count, model.MaxEntryIDsLimit).
+		WithOffset(rm.Offset).
+		WithSorting(model.DefaultSortingOrder, rm.SortDirection)
+
+	applyStreamFilters(r, builder, rm)
+
 	if rm.StartTime > 0 {
-		builder.AfterPublishedDate(time.Unix(rm.StartTime, 0))
+		builder = builder.AfterPublishedDate(time.Unix(rm.StartTime, 0))
 	}
+
 	if rm.StopTime > 0 {
-		builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
+		builder = builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
 	}
+
 	itemRefs, continuation, err := getItemRefsAndContinuation(*builder, rm)
 	if err != nil {
 		response.JSONServerError(w, r, err)
 		return
 	}
+
 	response.JSON(w, r, streamIDResponse{itemRefs, continuation})
 }
 
 func (h *greaderHandler) handleReadStreamHandler(w http.ResponseWriter, r *http.Request, rm requestModifiers) {
-	builder := h.store.NewEntryQueryBuilder(rm.UserID)
-	builder.WithStatus(model.EntryStatusRead)
-	builder.WithLimit(rm.Count)
-	builder.WithOffset(rm.Offset)
-	builder.WithSorting(model.DefaultSortingOrder, rm.SortDirection)
+	builder := h.store.NewEntryQueryBuilder(rm.UserID).
+		WithStatuses(model.EntryStatusRead).
+		WithLimitAndMaximum(rm.Count, model.MaxEntryIDsLimit).
+		WithOffset(rm.Offset).
+		WithSorting(model.DefaultSortingOrder, rm.SortDirection)
+
+	applyStreamFilters(r, builder, rm)
+
 	if rm.StartTime > 0 {
-		builder.AfterPublishedDate(time.Unix(rm.StartTime, 0))
+		builder = builder.AfterPublishedDate(time.Unix(rm.StartTime, 0))
 	}
+
 	if rm.StopTime > 0 {
-		builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
+		builder = builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
 	}
 
 	itemRefs, continuation, err := getItemRefsAndContinuation(*builder, rm)
@@ -1083,7 +1105,44 @@ func (h *greaderHandler) handleReadStreamHandler(w http.ResponseWriter, r *http.
 		response.JSONServerError(w, r, err)
 		return
 	}
+
 	response.JSON(w, r, streamIDResponse{itemRefs, continuation})
+}
+
+// applyStreamFilters keeps only the items in the states the request includes (it),
+// and drops the items in the states it excludes (xt). Only the read and starred states
+// are supported: other filters are logged and ignored.
+func applyStreamFilters(r *http.Request, builder *storage.EntryQueryBuilder, rm requestModifiers) {
+	for _, s := range rm.ExcludeTargets {
+		switch s.Type {
+		case ReadStream:
+			builder.WithStatuses(model.EntryStatusUnread)
+		case StarredStream:
+			builder.WithStarred(false)
+		default:
+			logIgnoredStreamFilter(r, paramStreamExcludes, s)
+		}
+	}
+
+	for _, s := range rm.FilterTargets {
+		switch s.Type {
+		case ReadStream:
+			builder.WithStatuses(model.EntryStatusRead)
+		case StarredStream:
+			builder.WithStarred(true)
+		default:
+			logIgnoredStreamFilter(r, paramStreamFilters, s)
+		}
+	}
+}
+
+func logIgnoredStreamFilter(r *http.Request, param string, s Stream) {
+	slog.Warn("[GoogleReader] Ignoring unsupported stream filter",
+		slog.String("client_ip", request.ClientIP(r)),
+		slog.String("user_agent", r.UserAgent()),
+		slog.String("param", param),
+		slog.String("stream", s.String()),
+	)
 }
 
 func getItemRefsAndContinuation(builder storage.EntryQueryBuilder, rm requestModifiers) ([]itemRef, int, error) {
@@ -1091,7 +1150,7 @@ func getItemRefsAndContinuation(builder storage.EntryQueryBuilder, rm requestMod
 	if err != nil {
 		return nil, 0, err
 	}
-	var itemRefs = make([]itemRef, 0, len(rawEntryIDs))
+	itemRefs := make([]itemRef, 0, len(rawEntryIDs))
 	for _, entryID := range rawEntryIDs {
 		formattedID := strconv.FormatInt(entryID, 10)
 		itemRefs = append(itemRefs, itemRef{ID: formattedID})
@@ -1109,38 +1168,34 @@ func getItemRefsAndContinuation(builder storage.EntryQueryBuilder, rm requestMod
 }
 
 func (h *greaderHandler) handleFeedStreamHandler(w http.ResponseWriter, r *http.Request, rm requestModifiers) {
-	feedID, err := strconv.ParseInt(rm.Streams[0].ID, 10, 64)
+	feedID, err := getFeedID(rm.Streams[0])
 	if err != nil {
-		response.JSONServerError(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 
-	builder := h.store.NewEntryQueryBuilder(rm.UserID)
-	builder.WithFeedID(feedID)
-	builder.WithLimit(rm.Count)
-	builder.WithOffset(rm.Offset)
-	builder.WithSorting(model.DefaultSortingOrder, rm.SortDirection)
+	builder := h.store.NewEntryQueryBuilder(rm.UserID).
+		WithFeedID(feedID).
+		WithLimitAndMaximum(rm.Count, model.MaxEntryIDsLimit).
+		WithOffset(rm.Offset).
+		WithSorting(model.DefaultSortingOrder, rm.SortDirection)
 
 	if rm.StartTime > 0 {
-		builder.AfterPublishedDate(time.Unix(rm.StartTime, 0))
+		builder = builder.AfterPublishedDate(time.Unix(rm.StartTime, 0))
 	}
 
 	if rm.StopTime > 0 {
-		builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
+		builder = builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
 	}
 
-	if len(rm.ExcludeTargets) > 0 {
-		for _, s := range rm.ExcludeTargets {
-			if s.Type == ReadStream {
-				builder.WithoutStatus(model.EntryStatusRead)
-			}
-		}
-	}
+	applyStreamFilters(r, builder, rm)
+
 	itemRefs, continuation, err := getItemRefsAndContinuation(*builder, rm)
 	if err != nil {
 		response.JSONServerError(w, r, err)
 		return
 	}
+
 	response.JSON(w, r, streamIDResponse{itemRefs, continuation})
 }
 
@@ -1189,13 +1244,16 @@ func (h *greaderHandler) markAllAsReadHandler(w http.ResponseWriter, r *http.Req
 
 	switch stream.Type {
 	case FeedStream:
-		feedID, err := strconv.ParseInt(stream.ID, 10, 64)
+		feed, err := getFeed(stream, h.store, userID)
 		if err != nil {
-			response.JSONBadRequest(w, r, err)
+			sendErrorResponse(w, r, err)
 			return
 		}
-		err = h.store.MarkFeedAsRead(userID, feedID, before)
-		if err != nil {
+		if feed == nil {
+			response.JSONNotFound(w, r)
+			return
+		}
+		if err := h.store.MarkFeedAsRead(userID, feed.ID, before); err != nil {
 			response.JSONServerError(w, r, err)
 			return
 		}
@@ -1218,22 +1276,28 @@ func (h *greaderHandler) markAllAsReadHandler(w http.ResponseWriter, r *http.Req
 			response.JSONServerError(w, r, err)
 			return
 		}
+	default:
+		response.JSONBadRequest(w, r, fmt.Errorf("googlereader: unsupported stream for mark-all-as-read: %s", stream))
+		return
 	}
 
 	response.Text(w, r, "OK")
 }
 
+// checkAndSimplifyTags returns the read and starred states requested by the added and removed tags.
+// kept-unread is stored as ReadStream=false, so a=read&r=kept-unread both mean read and are accepted.
+// Tags are rejected only when they ask for opposite states, like a=read&r=read.
 func checkAndSimplifyTags(addTags []Stream, removeTags []Stream) (map[StreamType]bool, error) {
 	tags := make(map[StreamType]bool)
 	for _, s := range addTags {
 		switch s.Type {
 		case ReadStream:
-			if _, ok := tags[KeptUnreadStream]; ok {
+			if read, ok := tags[ReadStream]; ok && !read {
 				return nil, errSimultaneously
 			}
 			tags[ReadStream] = true
 		case KeptUnreadStream:
-			if _, ok := tags[ReadStream]; ok {
+			if read, ok := tags[ReadStream]; ok && read {
 				return nil, errSimultaneously
 			}
 			tags[ReadStream] = false
@@ -1248,17 +1312,17 @@ func checkAndSimplifyTags(addTags []Stream, removeTags []Stream) (map[StreamType
 	for _, s := range removeTags {
 		switch s.Type {
 		case ReadStream:
-			if _, ok := tags[ReadStream]; ok {
+			if read, ok := tags[ReadStream]; ok && read {
 				return nil, errSimultaneously
 			}
 			tags[ReadStream] = false
 		case KeptUnreadStream:
-			if _, ok := tags[ReadStream]; ok {
+			if read, ok := tags[ReadStream]; ok && !read {
 				return nil, errSimultaneously
 			}
 			tags[ReadStream] = true
 		case StarredStream:
-			if _, ok := tags[StarredStream]; ok {
+			if starred, ok := tags[StarredStream]; ok && starred {
 				return nil, fmt.Errorf("googlereader: %s should not be supplied for add and remove simultaneously", starredStreamSuffix)
 			}
 			tags[StarredStream] = false

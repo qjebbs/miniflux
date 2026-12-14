@@ -28,17 +28,16 @@ func (h *handler) showSearchPage(w http.ResponseWriter, r *http.Request) {
 	var entriesCount int
 
 	if searchQuery != "" {
-		builder := h.store.NewEntryQueryBuilder(user.ID)
-		if nsfw {
-			builder.WithoutNSFW()
-		}
-		builder.WithSearchQuery(searchQuery)
+		builder := h.store.NewEntryQueryBuilder(user.ID).
+			WithSearchQuery(searchQuery).
+			WithoutContent().
+			WithOffset(offset).
+			WithLimit(user.EntriesPerPage).
+			WithOptionalNSFWFilter(nsfw)
+
 		if unreadOnly {
-			builder.WithStatus(model.EntryStatusUnread)
+			builder = builder.WithStatuses(model.EntryStatusUnread)
 		}
-		builder.WithoutContent()
-		builder.WithOffset(offset)
-		builder.WithLimit(user.EntriesPerPage)
 
 		entries, entriesCount, err = builder.GetEntriesWithCount()
 		if err != nil {
@@ -64,5 +63,5 @@ func (h *handler) showSearchPage(w http.ResponseWriter, r *http.Request) {
 	view.Set("countErrorFeeds", navMetadata.CountErrorFeeds)
 	view.Set("hasSaveEntry", navMetadata.HasSaveEntry)
 
-	response.HTML(w, r, view.Render("search"))
+	view.HTML(w, r, "search")
 }

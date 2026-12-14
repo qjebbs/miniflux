@@ -12,6 +12,7 @@ import (
 	"miniflux.app/v2/internal/integration/cubox"
 	"miniflux.app/v2/internal/integration/discord"
 	"miniflux.app/v2/internal/integration/espial"
+	"miniflux.app/v2/internal/integration/gotify"
 	"miniflux.app/v2/internal/integration/instapaper"
 	"miniflux.app/v2/internal/integration/karakeep"
 	"miniflux.app/v2/internal/integration/linkace"
@@ -431,7 +432,6 @@ func SendEntry(entry *model.Entry, userIntegrations *model.Integration) {
 			slog.Int64("user_id", userIntegrations.UserID),
 			slog.Int64("entry_id", entry.ID),
 			slog.String("entry_url", entry.URL),
-			slog.String("webhook_url", webhookURL),
 		)
 
 		webhookClient := webhook.NewClient(webhookURL, userIntegrations.WebhookSecret)
@@ -440,7 +440,6 @@ func SendEntry(entry *model.Entry, userIntegrations *model.Integration) {
 				slog.Int64("user_id", userIntegrations.UserID),
 				slog.Int64("entry_id", entry.ID),
 				slog.String("entry_url", entry.URL),
-				slog.String("webhook_url", webhookURL),
 				slog.Any("error", err),
 			)
 		}
@@ -545,7 +544,6 @@ func PushEntries(feed *model.Feed, entries model.Entries, userIntegrations *mode
 			slog.Int64("user_id", userIntegrations.UserID),
 			slog.Int("nb_entries", len(entries)),
 			slog.Int64("feed_id", feed.ID),
-			slog.String("webhook_url", webhookURL),
 		)
 
 		webhookClient := webhook.NewClient(webhookURL, userIntegrations.WebhookSecret)
@@ -554,7 +552,6 @@ func PushEntries(feed *model.Feed, entries model.Entries, userIntegrations *mode
 				slog.Int64("user_id", userIntegrations.UserID),
 				slog.Int("nb_entries", len(entries)),
 				slog.Int64("feed_id", feed.ID),
-				slog.String("webhook_url", webhookURL),
 				slog.Any("error", err),
 			)
 		}
@@ -659,6 +656,24 @@ func PushEntries(feed *model.Feed, entries model.Entries, userIntegrations *mode
 
 		if err := client.SendMessages(feed, entries); err != nil {
 			slog.Warn("Unable to send new entries to Pushover", slog.Any("error", err))
+		}
+	}
+
+	if userIntegrations.GotifyEnabled {
+		slog.Debug("Sending new entries to Gotify",
+			slog.Int64("user_id", userIntegrations.UserID),
+			slog.Int("nb_entries", len(entries)),
+			slog.Int64("feed_id", feed.ID),
+		)
+
+		client := gotify.NewClient(
+			userIntegrations.GotifyURL,
+			userIntegrations.GotifyToken,
+			userIntegrations.GotifyPriority,
+		)
+
+		if err := client.SendMessages(feed, entries); err != nil {
+			slog.Warn("Unable to send new entries to Gotify", slog.Any("error", err))
 		}
 	}
 

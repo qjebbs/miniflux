@@ -67,8 +67,9 @@ func (h *handler) showEditEntryPage(w http.ResponseWriter, r *http.Request) {
 	view.Set("feeds", feeds)
 	view.Set("categories", categories)
 	view.Set("user", user)
-	view.Set("countUnread", h.store.CountUnreadEntries(user.ID, nsfw))
+	navMetadata, _ := h.store.GetNavMetadata(user.ID, nsfw)
+	view.Set("countUnread", navMetadata.CountUnread)
 	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID, nsfw))
 
-	response.HTML(w, r, view.Render("edit_entry"))
+	view.HTML(w, r, "edit_entry")
 }

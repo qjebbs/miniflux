@@ -27,7 +27,7 @@ func FetchEntry(user *model.User, websiteURL, rules, userAgent string, cookie st
 		requestBuilder.WithUserAgent(userAgent, config.Opts.HTTPClientUserAgent())
 	}
 	if cookie != "" {
-		requestBuilder.WithCookie(cookie)
+		requestBuilder.WithCookie(cookie, websiteURL)
 	}
 
 	startTime := time.Now()

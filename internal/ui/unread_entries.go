@@ -21,19 +21,17 @@ func (h *handler) showUnreadPage(w http.ResponseWriter, r *http.Request) {
 
 	nsfw := request.IsNSFWEnabled(r)
 	offset := request.QueryIntParam(r, "offset", 0)
-	builder := h.store.NewEntryQueryBuilder(user.ID)
-	builder.WithStatus(model.EntryStatusUnread)
-	if nsfw {
-		builder.WithoutNSFW()
-	}
-	builder.WithSorting(user.EntryOrder, user.EntryDirection)
-	builder.WithSorting("id", user.EntryDirection)
-	builder.WithOffset(offset)
-	builder.WithLimit(user.EntriesPerPage)
-	builder.WithGloballyVisible()
-	builder.WithoutContent()
 
-	entries, countUnread, err := builder.GetEntriesWithCount()
+	entries, countUnread, err := h.store.NewEntryQueryBuilder(user.ID).
+		WithStatuses(model.EntryStatusUnread).
+		WithSorting(user.EntryOrder, user.EntryDirection).
+		WithSorting("id", user.EntryDirection).
+		WithOffset(offset).
+		WithLimit(user.EntriesPerPage).
+		WithGloballyVisible().
+		WithoutContent().
+		WithOptionalNSFWFilter(nsfw).
+		GetEntriesWithCount()
 	if err != nil {
 		response.HTMLServerError(w, r, err)
 		return
@@ -41,18 +39,16 @@ func (h *handler) showUnreadPage(w http.ResponseWriter, r *http.Request) {
 
 	if offset >= countUnread && countUnread > 0 {
 		offset = 0
-		builder = h.store.NewEntryQueryBuilder(user.ID)
-		builder.WithStatus(model.EntryStatusUnread)
-		if nsfw {
-			builder.WithoutNSFW()
-		}
-		builder.WithSorting(user.EntryOrder, user.EntryDirection)
-		builder.WithSorting("id", user.EntryDirection)
-		builder.WithLimit(user.EntriesPerPage)
-		builder.WithGloballyVisible()
-		builder.WithoutContent()
 
-		entries, countUnread, err = builder.GetEntriesWithCount()
+		entries, countUnread, err = h.store.NewEntryQueryBuilder(user.ID).
+			WithStatuses(model.EntryStatusUnread).
+			WithSorting(user.EntryOrder, user.EntryDirection).
+			WithSorting("id", user.EntryDirection).
+			WithLimit(user.EntriesPerPage).
+			WithGloballyVisible().
+			WithoutContent().
+			WithOptionalNSFWFilter(nsfw).
+			GetEntriesWithCount()
 		if err != nil {
 			response.HTMLServerError(w, r, err)
 			return
@@ -69,5 +65,5 @@ func (h *handler) showUnreadPage(w http.ResponseWriter, r *http.Request) {
 	view.Set("countErrorFeeds", navMetadata.CountErrorFeeds)
 	view.Set("hasSaveEntry", navMetadata.HasSaveEntry)
 
-	response.HTML(w, r, view.Render("unread_entries"))
+	view.HTML(w, r, "unread_entries")
 }

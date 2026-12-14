@@ -21,6 +21,10 @@ import (
 	"miniflux.app/v2/internal/config"
 	"miniflux.app/v2/internal/proxyrotator"
 	"miniflux.app/v2/internal/urllib"
+
+	"golang.org/x/net/http/httpproxy"
+	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -33,8 +37,19 @@ var (
 	ErrPrivateNetworkHost = errors.New("fetcher: refusing to access private network host")
 )
 
+type proxySource int
+
+const (
+	proxySourceNone proxySource = iota
+	proxySourceFeed
+	proxySourceApplication
+	proxySourceRotator
+)
+
 type RequestBuilder struct {
 	headers            http.Header
+	cookie             string
+	cookieSiteHost     string
 	clientProxyURL     *url.URL
 	clientTimeout      time.Duration
 	useClientProxy     bool
@@ -51,6 +66,15 @@ func NewRequestBuilder() *RequestBuilder {
 		headers:       make(http.Header),
 		clientTimeout: defaultHTTPClientTimeout,
 	}
+}
+
+// Clone returns an independent copy of the builder. Mutating the copy (for
+// example to disable redirects for a single request) leaves the original
+// untouched.
+func (r *RequestBuilder) Clone() *RequestBuilder {
+	clone := *r
+	clone.headers = r.headers.Clone()
+	return &clone
 }
 
 func (r *RequestBuilder) WithHeader(key, value string) *RequestBuilder {
@@ -81,9 +105,16 @@ func (r *RequestBuilder) WithUserAgent(userAgent string, defaultUserAgent string
 	return r
 }
 
-func (r *RequestBuilder) WithCookie(cookie string) *RequestBuilder {
+// WithCookie sets the Cookie header for requests to the website of siteURL,
+// that is its host or any host sharing its registrable domain. A cookie
+// configured for a feed must not be sent to the other websites it links to.
+func (r *RequestBuilder) WithCookie(cookie, siteURL string) *RequestBuilder {
 	if cookie != "" {
-		r.headers.Set("Cookie", cookie)
+		r.cookie = cookie
+		r.cookieSiteHost = ""
+		if parsedSiteURL, err := url.Parse(siteURL); err == nil {
+			r.cookieSiteHost = parsedSiteURL.Hostname()
+		}
 	}
 	return r
 }
@@ -142,6 +173,7 @@ func (r *RequestBuilder) WithoutCompression() *RequestBuilder {
 
 func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, error) {
 	var clientProxyURL *url.URL
+	proxySource := proxySourceNone
 
 	switch {
 	case r.feedProxyURL != "":
@@ -150,10 +182,13 @@ func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, erro
 		if err != nil {
 			return nil, fmt.Errorf(`fetcher: invalid feed proxy URL %q: %w`, r.feedProxyURL, err)
 		}
+		proxySource = proxySourceFeed
 	case r.useClientProxy && r.clientProxyURL != nil:
 		clientProxyURL = r.clientProxyURL
+		proxySource = proxySourceApplication
 	case r.proxyRotator != nil && r.proxyRotator.HasProxies():
 		clientProxyURL = r.proxyRotator.GetNextProxy()
+		proxySource = proxySourceRotator
 	}
 
 	directDialer := &net.Dialer{
@@ -166,7 +201,18 @@ func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, erro
 		KeepAlive: 15 * time.Second, // Default is 30s.
 	}
 
-	proxyDialAddress := normalizeProxyDialAddress(clientProxyURL)
+	// The environment proxy is resolved with httpproxy rather than
+	// http.ProxyFromEnvironment, which caches the environment on first use.
+	routingTransport := &proxyRoutingTransport{
+		selectProxy: httpproxy.FromEnvironment().ProxyFunc(),
+		trustProxy:  true,
+	}
+
+	if clientProxyURL != nil {
+		allowPrivateFeedProxy := config.Opts != nil && config.Opts.FetcherAllowPrivateFeedProxy()
+		routingTransport.selectProxy = func(*url.URL) (*url.URL, error) { return clientProxyURL, nil }
+		routingTransport.trustProxy = proxySource != proxySourceFeed || allowPrivateFeedProxy
+	}
 
 	// Perform the private-network check inside the dialer's Control callback,
 	// which fires after DNS resolution but before the TCP connection is made.
@@ -190,7 +236,11 @@ func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, erro
 	}
 
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		// A request without a route is sent directly, through the guarded dialer.
+		Proxy: func(req *http.Request) (*url.URL, error) {
+			route, _ := req.Context().Value(proxyRouteContextKey{}).(proxyRoute)
+			return route.proxyURL, route.err
+		},
 		// Setting `DialContext` disables HTTP/2, this option forces the transport to try HTTP/2 regardless.
 		ForceAttemptHTTP2: true,
 		MaxIdleConns:      50,               // Default is 100.
@@ -198,11 +248,13 @@ func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, erro
 	}
 
 	transport.DialContext = directDialer.DialContext
-	if !allowPrivateNetworks && proxyDialAddress != "" {
-		// Explicitly configured proxies are a trusted hop. Keep the private-network
-		// check for direct requests and redirects, but allow the connection to the proxy itself.
+	if !allowPrivateNetworks {
+		// The proxy selected for a request is a trusted hop for that request only.
+		// A direct request, including a redirect to the proxy's own address, is
+		// always checked.
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if normalizeDialAddress(addr) == proxyDialAddress {
+			route, _ := ctx.Value(proxyRouteContextKey{}).(proxyRoute)
+			if route.trustedDialAddress != "" && route.trustedDialAddress == normalizeDialAddress(addr) {
 				return proxyDialer.DialContext(ctx, network, addr)
 			}
 
@@ -233,7 +285,6 @@ func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, erro
 
 	var clientProxyURLRedacted string
 	if clientProxyURL != nil {
-		transport.Proxy = http.ProxyURL(clientProxyURL)
 		clientProxyURLRedacted = clientProxyURL.Redacted()
 	}
 
@@ -247,14 +298,19 @@ func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, erro
 		}
 	}
 
-	client.Transport = transport
+	routingTransport.transport = transport
+	client.Transport = routingTransport
 
 	req, err := http.NewRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	req.Header = r.headers
+	req.Header = r.headers.Clone()
+	if r.cookie != "" && isSameSite(req.URL.Hostname(), r.cookieSiteHost) {
+		req.Header.Set("Cookie", r.cookie)
+	}
+
 	if r.disableCompression {
 		req.Header.Set("Accept-Encoding", "identity")
 	} else {
@@ -271,8 +327,8 @@ func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, erro
 
 	slog.Debug("Making outgoing request", slog.Group("request",
 		slog.String("method", req.Method),
-		slog.String("url", req.URL.String()),
-		slog.Any("headers", req.Header),
+		slog.String("url", urllib.RedactedURL(req.URL.String())),
+		slog.Any("headers", redactedHeaders(req.Header)),
 		slog.Bool("without_redirects", r.withoutRedirects),
 		slog.Bool("use_app_client_proxy", r.useClientProxy),
 		slog.String("client_proxy_url", clientProxyURLRedacted),
@@ -280,7 +336,57 @@ func (r *RequestBuilder) ExecuteRequest(requestURL string) (*http.Response, erro
 		slog.Bool("disable_http2", r.disableHTTP2),
 	))
 
-	return client.Do(req)
+	response, err := client.Do(req)
+	return response, urllib.RedactURLInError(err)
+}
+
+// redactedHeaders returns a copy of headers with the credential values replaced, for logging.
+func redactedHeaders(headers http.Header) http.Header {
+	redacted := headers.Clone()
+	for _, headerName := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Goog-Api-Key"} {
+		if redacted.Get(headerName) != "" {
+			redacted.Set(headerName, "<redacted>")
+		}
+	}
+	return redacted
+}
+
+// isSameSite reports whether host and siteHost are the same host, or share the
+// same registrable domain, like "www.example.org" and "feeds.example.org".
+// Hosts under a public suffix, like "alice.github.io" and "bob.github.io", are
+// different websites.
+func isSameSite(host, siteHost string) bool {
+	if host == "" || siteHost == "" {
+		return false
+	}
+
+	if host == siteHost {
+		return true
+	}
+
+	domain, err := registrableDomain(host)
+	if err != nil {
+		return false
+	}
+
+	siteDomain, err := registrableDomain(siteHost)
+	if err != nil {
+		return false
+	}
+
+	return domain == siteDomain
+}
+
+// registrableDomain returns the eTLD+1 of host. The public suffix list only
+// matches lowercase ASCII names, so the host is converted to that form first.
+// IP addresses and single-label hosts don't have one.
+func registrableDomain(host string) (string, error) {
+	asciiHost, err := idna.Lookup.ToASCII(host)
+	if err != nil {
+		return "", err
+	}
+
+	return publicsuffix.EffectiveTLDPlusOne(asciiHost)
 }
 
 func normalizeDialAddress(addr string) string {
@@ -312,4 +418,30 @@ func normalizeProxyDialAddress(proxyURL *url.URL) string {
 	}
 
 	return net.JoinHostPort(strings.ToLower(proxyURL.Hostname()), port)
+}
+
+type proxyRouteContextKey struct{}
+
+// proxyRoute is the proxy selected for a single request of a redirect chain.
+type proxyRoute struct {
+	proxyURL           *url.URL
+	trustedDialAddress string
+	err                error
+}
+
+// proxyRoutingTransport selects the proxy of each request and records it in the request context.
+type proxyRoutingTransport struct {
+	transport   *http.Transport
+	selectProxy func(*url.URL) (*url.URL, error)
+	trustProxy  bool
+}
+
+func (t *proxyRoutingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	proxyURL, err := t.selectProxy(req.URL)
+	route := proxyRoute{proxyURL: proxyURL, err: err}
+	if err == nil && t.trustProxy {
+		route.trustedDialAddress = normalizeProxyDialAddress(proxyURL)
+	}
+
+	return t.transport.RoundTrip(req.WithContext(context.WithValue(req.Context(), proxyRouteContextKey{}, route)))
 }

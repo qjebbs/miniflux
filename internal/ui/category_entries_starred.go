@@ -35,19 +35,17 @@ func (h *handler) showCategoryEntriesStarredPage(w http.ResponseWriter, r *http.
 	nsfw := request.IsNSFWEnabled(r)
 
 	offset := request.QueryIntParam(r, "offset", 0)
-	builder := h.store.NewEntryQueryBuilder(user.ID)
-	builder.WithCategoryID(category.ID)
-	builder.WithSorting(user.EntryOrder, user.EntryDirection)
-	builder.WithSorting("id", user.EntryDirection)
-	builder.WithStarred(true)
-	builder.WithoutContent()
-	builder.WithOffset(offset)
-	builder.WithLimit(user.EntriesPerPage)
-	if nsfw {
-		builder.WithoutNSFW()
-	}
 
-	entries, count, err := builder.GetEntriesWithCount()
+	entries, count, err := h.store.NewEntryQueryBuilder(user.ID).
+		WithCategoryID(category.ID).
+		WithSorting(user.EntryOrder, user.EntryDirection).
+		WithSorting("id", user.EntryDirection).
+		WithStarred(true).
+		WithoutContent().
+		WithOffset(offset).
+		WithLimit(user.EntriesPerPage).
+		WithOptionalNSFWFilter(nsfw).
+		GetEntriesWithCount()
 	if err != nil {
 		response.HTMLServerError(w, r, err)
 		return
@@ -70,5 +68,5 @@ func (h *handler) showCategoryEntriesStarredPage(w http.ResponseWriter, r *http.
 		view.Set("view", category.View)
 	}
 
-	response.HTML(w, r, view.Render("category_entries"))
+	view.HTML(w, r, "category_entries")
 }

@@ -784,6 +784,19 @@ func (c *Client) RefreshFeedContext(ctx context.Context, feedID int64) error {
 	return err
 }
 
+// ForceRefreshFeed refreshes a feed, bypassing the HTTP cache and reprocessing existing entries.
+func (c *Client) ForceRefreshFeed(feedID int64) error {
+	ctx, cancel := withDefaultTimeout()
+	defer cancel()
+	return c.ForceRefreshFeedContext(ctx, feedID)
+}
+
+// ForceRefreshFeedContext refreshes a feed, bypassing the HTTP cache and reprocessing existing entries.
+func (c *Client) ForceRefreshFeedContext(ctx context.Context, feedID int64) error {
+	_, err := c.request.Put(ctx, fmt.Sprintf("/v1/feeds/%d/refresh?force=true", feedID), nil)
+	return err
+}
+
 // DeleteFeed removes a feed.
 func (c *Client) DeleteFeed(feedID int64) error {
 	ctx, cancel := withDefaultTimeout()
@@ -888,6 +901,91 @@ func (c *Client) EntryContext(ctx context.Context, entryID int64) (*Entry, error
 	return entry, nil
 }
 
+// EntryIDs returns entry IDs for the current user using the given filter.
+func (c *Client) EntryIDs(filter *EntryIDsFilter) (*EntryIDsResultSet, error) {
+	ctx, cancel := withDefaultTimeout()
+	defer cancel()
+	return c.EntryIDsContext(ctx, filter)
+}
+
+// EntryIDsContext returns entry IDs for the current user using the given filter.
+func (c *Client) EntryIDsContext(ctx context.Context, filter *EntryIDsFilter) (*EntryIDsResultSet, error) {
+	body, err := c.request.Get(ctx, buildEntryIDsFilterQueryString("/v1/entries/ids", filter))
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+
+	var result EntryIDsResultSet
+	if err := json.NewDecoder(body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("miniflux: response error (%v)", err)
+	}
+
+	return &result, nil
+}
+
+func buildEntryIDsFilterQueryString(path string, filter *EntryIDsFilter) string {
+	if filter == nil {
+		return path
+	}
+
+	params := url.Values{}
+	if filter.Limit > 0 {
+		params.Set("limit", strconv.Itoa(filter.Limit))
+	}
+	if filter.Offset > 0 {
+		params.Set("offset", strconv.Itoa(filter.Offset))
+	}
+	if filter.Starred != nil {
+		params.Set("starred", strconv.FormatBool(*filter.Starred))
+	}
+	if len(filter.Statuses) > 0 {
+		params["status"] = filter.Statuses
+	} else if filter.Status != "" {
+		params.Set("status", filter.Status)
+	}
+	if filter.Order != "" {
+		params.Set("order", filter.Order)
+	}
+	if filter.Direction != "" {
+		params.Set("direction", filter.Direction)
+	}
+	for _, param := range []struct {
+		name  string
+		value int64
+	}{
+		{"feed_id", filter.FeedID},
+		{"category_id", filter.CategoryID},
+		{"before", filter.Before},
+		{"after", filter.After},
+		{"published_before", filter.PublishedBefore},
+		{"published_after", filter.PublishedAfter},
+		{"changed_before", filter.ChangedBefore},
+		{"changed_after", filter.ChangedAfter},
+		{"before_entry_id", filter.BeforeEntryID},
+		{"after_entry_id", filter.AfterEntryID},
+	} {
+		if param.value != 0 {
+			params.Set(param.name, strconv.FormatInt(param.value, 10))
+		}
+	}
+	if filter.Search != "" {
+		params.Set("search", filter.Search)
+	}
+	for _, tag := range filter.Tags {
+		params.Add("tags", tag)
+	}
+	if filter.GloballyVisible != nil {
+		params.Set("globally_visible", strconv.FormatBool(*filter.GloballyVisible))
+	}
+
+	if len(params) == 0 {
+		return path
+	}
+
+	return path + "?" + params.Encode()
+}
+
 // Entries fetches entries using the given filter.
 func (c *Client) Entries(filter *Filter) (*EntryResultSet, error) {
 	ctx, cancel := withDefaultTimeout()
@@ -981,6 +1079,24 @@ func (c *Client) UpdateEntriesContext(ctx context.Context, entryIDs []int64, sta
 	return err
 }
 
+// UpdateEntriesStarred updates the starred state of a list of entries.
+func (c *Client) UpdateEntriesStarred(entryIDs []int64, starred bool) error {
+	ctx, cancel := withDefaultTimeout()
+	defer cancel()
+	return c.UpdateEntriesStarredContext(ctx, entryIDs, starred)
+}
+
+// UpdateEntriesStarredContext updates the starred state of a list of entries.
+func (c *Client) UpdateEntriesStarredContext(ctx context.Context, entryIDs []int64, starred bool) error {
+	type payload struct {
+		EntryIDs []int64 `json:"entry_ids"`
+		Starred  *bool   `json:"starred"`
+	}
+
+	_, err := c.request.Put(ctx, "/v1/entries", &payload{EntryIDs: entryIDs, Starred: &starred})
+	return err
+}
+
 // UpdateEntry updates an entry.
 func (c *Client) UpdateEntry(entryID int64, entryChanges *EntryModificationRequest) (*Entry, error) {
 	ctx, cancel := withDefaultTimeout()
@@ -1015,6 +1131,41 @@ func (c *Client) ToggleStarred(entryID int64) error {
 func (c *Client) ToggleStarredContext(ctx context.Context, entryID int64) error {
 	_, err := c.request.Put(ctx, fmt.Sprintf("/v1/entries/%d/star", entryID), nil)
 	return err
+}
+
+// ShareEntry returns the share code of an entry, creating one if needed.
+func (c *Client) ShareEntry(entryID int64) (string, error) {
+	ctx, cancel := withDefaultTimeout()
+	defer cancel()
+	return c.ShareEntryContext(ctx, entryID)
+}
+
+// ShareEntryContext returns the share code of an entry, creating one if needed.
+func (c *Client) ShareEntryContext(ctx context.Context, entryID int64) (string, error) {
+	body, err := c.request.Post(ctx, fmt.Sprintf("/v1/entries/%d/share", entryID), nil)
+	if err != nil {
+		return "", err
+	}
+	defer body.Close()
+
+	var response ShareCodeResponse
+	if err := json.NewDecoder(body).Decode(&response); err != nil {
+		return "", fmt.Errorf("miniflux: response error (%v)", err)
+	}
+
+	return response.ShareCode, nil
+}
+
+// UnshareEntry removes the share code of an entry.
+func (c *Client) UnshareEntry(entryID int64) error {
+	ctx, cancel := withDefaultTimeout()
+	defer cancel()
+	return c.UnshareEntryContext(ctx, entryID)
+}
+
+// UnshareEntryContext removes the share code of an entry.
+func (c *Client) UnshareEntryContext(ctx context.Context, entryID int64) error {
+	return c.request.Delete(ctx, fmt.Sprintf("/v1/entries/%d/share", entryID))
 }
 
 // SaveEntry sends an entry to a third-party service.
@@ -1229,6 +1380,10 @@ func buildFilterQueryString(path string, filter *Filter) string {
 
 		for _, status := range filter.Statuses {
 			values.Add("status", status)
+		}
+
+		for _, tag := range filter.Tags {
+			values.Add("tags", tag)
 		}
 
 		path = fmt.Sprintf("%s?%s", path, values.Encode())

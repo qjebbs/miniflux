@@ -11,7 +11,6 @@ import (
 	"miniflux.app/v2/internal/http/request"
 	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/model"
-	"miniflux.app/v2/internal/storage"
 	"miniflux.app/v2/internal/ui/view"
 )
 
@@ -25,11 +24,10 @@ func (h *handler) showCategoryEntryPage(w http.ResponseWriter, r *http.Request) 
 	categoryID := request.RouteInt64Param(r, "categoryID")
 	entryID := request.RouteInt64Param(r, "entryID")
 
-	builder := h.store.NewEntryQueryBuilder(user.ID)
-	builder.WithCategoryID(categoryID)
-	builder.WithEntryID(entryID)
-
-	entry, err := builder.GetEntry()
+	entry, err := h.store.NewEntryQueryBuilder(user.ID).
+		WithCategoryID(categoryID).
+		WithEntryIDs(entryID).
+		GetEntry()
 	if err != nil {
 		response.HTMLServerError(w, r, err)
 		return
@@ -56,11 +54,12 @@ func (h *handler) showCategoryEntryPage(w http.ResponseWriter, r *http.Request) 
 	}
 
 	nsfw := request.IsNSFWEnabled(r)
-	entryPaginationBuilder := storage.NewEntryPaginationBuilder(h.store, user.ID, entry.ID, user.EntryOrder, user.EntryDirection)
-	entryPaginationBuilder.WithCategoryID(categoryID)
+	entryPaginationBuilder := h.store.NewEntryPaginationBuilder(user.ID, entry.ID, user.EntryOrder, user.EntryDirection).
+		WithCategoryID(categoryID)
 	if nsfw {
 		entryPaginationBuilder.WithoutNSFW()
 	}
+
 	prevEntry, nextEntry, err := entryPaginationBuilder.Entries()
 	if err != nil {
 		response.HTMLServerError(w, r, err)
@@ -103,5 +102,6 @@ func (h *handler) showCategoryEntryPage(w http.ResponseWriter, r *http.Request) 
 		view.Set("entryCached", false)
 	}
 
-	response.HTML(w, r, view.Render("entry"))
+	view.HTML(w, r, "entry")
+	view.HTML(w, r, "entry")
 }

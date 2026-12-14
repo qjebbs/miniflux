@@ -34,22 +34,35 @@ func (h *handler) showCategoryEntriesPage(w http.ResponseWriter, r *http.Request
 	nsfw := request.IsNSFWEnabled(r)
 
 	offset := request.QueryIntParam(r, "offset", 0)
-	builder := h.store.NewEntryQueryBuilder(user.ID)
-	builder.WithCategoryID(category.ID)
-	builder.WithSorting(user.EntryOrder, user.EntryDirection)
-	builder.WithSorting("id", user.EntryDirection)
-	builder.WithStatus(model.EntryStatusUnread)
-	builder.WithoutContent()
-	builder.WithOffset(offset)
-	builder.WithLimit(user.EntriesPerPage)
-	if nsfw {
-		builder.WithoutNSFW()
+
+	unreadEntries := func(offset int) (model.Entries, int, error) {
+		return h.store.NewEntryQueryBuilder(user.ID).
+			WithCategoryID(category.ID).
+			WithSorting(user.EntryOrder, user.EntryDirection).
+			WithSorting("id", user.EntryDirection).
+			WithStatuses(model.EntryStatusUnread).
+			WithoutContent().
+			WithOffset(offset).
+			WithLimit(user.EntriesPerPage).
+			WithOptionalNSFWFilter(nsfw).
+			GetEntriesWithCount()
 	}
 
-	entries, count, err := builder.GetEntriesWithCount()
+	entries, count, err := unreadEntries(offset)
 	if err != nil {
 		response.HTMLServerError(w, r, err)
 		return
+	}
+
+	// Restart from the first page when marking entries as read leaves the offset past the end.
+	if offset >= count && count > 0 {
+		offset = 0
+
+		entries, count, err = unreadEntries(offset)
+		if err != nil {
+			response.HTMLServerError(w, r, err)
+			return
+		}
 	}
 
 	view := view.New(h.tpl, r)
@@ -69,5 +82,5 @@ func (h *handler) showCategoryEntriesPage(w http.ResponseWriter, r *http.Request
 		view.Set("view", category.View)
 	}
 
-	response.HTML(w, r, view.Render("category_entries"))
+	view.HTML(w, r, "category_entries")
 }

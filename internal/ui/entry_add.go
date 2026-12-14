@@ -41,10 +41,11 @@ func (h *handler) showAddEntryPage(w http.ResponseWriter, r *http.Request) {
 	view.Set("feeds", feeds)
 	view.Set("categories", categories)
 	view.Set("user", user)
-	view.Set("countUnread", h.store.CountUnreadEntries(user.ID, nsfw))
+	navMetadata, _ := h.store.GetNavMetadata(user.ID, nsfw)
+	view.Set("countUnread", navMetadata.CountUnread)
 	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID, nsfw))
 	view.Set("defaultUserAgent", config.Opts.HTTPClientUserAgent())
 	view.Set("form", &form.EntryForm{FeedID: 0})
 
-	response.HTML(w, r, view.Render("add_entry"))
+	view.HTML(w, r, "add_entry")
 }

@@ -11,7 +11,6 @@ import (
 	"miniflux.app/v2/internal/http/request"
 	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/model"
-	"miniflux.app/v2/internal/storage"
 	"miniflux.app/v2/internal/ui/view"
 )
 
@@ -23,10 +22,10 @@ func (h *handler) showReadEntryPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entryID := request.RouteInt64Param(r, "entryID")
-	builder := h.store.NewEntryQueryBuilder(user.ID)
-	builder.WithEntryID(entryID)
 
-	entry, err := builder.GetEntry()
+	entry, err := h.store.NewEntryQueryBuilder(user.ID).
+		WithEntryIDs(entryID).
+		GetEntry()
 	if err != nil {
 		response.HTMLServerError(w, r, err)
 		return
@@ -43,11 +42,12 @@ func (h *handler) showReadEntryPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nsfw := request.IsNSFWEnabled(r)
-	entryPaginationBuilder := storage.NewEntryPaginationBuilder(h.store, user.ID, entry.ID, "changed_at", "desc")
-	entryPaginationBuilder.WithStatus(model.EntryStatusRead)
+	entryPaginationBuilder := h.store.NewEntryPaginationBuilder(user.ID, entry.ID, "changed_at", "desc").
+		WithStatus(model.EntryStatusRead)
 	if nsfw {
 		entryPaginationBuilder.WithoutNSFW()
 	}
+
 	prevEntry, nextEntry, err := entryPaginationBuilder.Entries()
 	if err != nil {
 		response.HTMLServerError(w, r, err)
@@ -90,5 +90,6 @@ func (h *handler) showReadEntryPage(w http.ResponseWriter, r *http.Request) {
 		view.Set("entryCached", false)
 	}
 
-	response.HTML(w, r, view.Render("entry"))
+	view.HTML(w, r, "entry")
+	view.HTML(w, r, "entry")
 }

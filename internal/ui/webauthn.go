@@ -22,6 +22,7 @@ import (
 	"miniflux.app/v2/internal/model"
 	"miniflux.app/v2/internal/ui/form"
 	"miniflux.app/v2/internal/ui/view"
+	"miniflux.app/v2/internal/urllib"
 )
 
 type WebAuthnUser struct {
@@ -260,7 +261,11 @@ func (h *handler) finishLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.NoContent(w, r)
+	redirectURL := request.QueryStringParam(r, "redirect_url", "")
+	if !urllib.IsRelativePath(redirectURL) {
+		redirectURL = h.basePath + "/" + user.DefaultHomePage
+	}
+	response.JSON(w, r, map[string]string{"redirect": redirectURL})
 }
 
 func (h *handler) renameCredential(w http.ResponseWriter, r *http.Request) {
@@ -298,7 +303,7 @@ func (h *handler) renameCredential(w http.ResponseWriter, r *http.Request) {
 	view.Set("countUnread", navMetadata.CountUnread)
 	view.Set("countErrorFeeds", navMetadata.CountErrorFeeds)
 
-	response.HTML(w, r, view.Render("webauthn_rename"))
+	view.HTML(w, r, "webauthn_rename")
 }
 
 func (h *handler) saveCredential(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +342,7 @@ func (h *handler) saveCredential(w http.ResponseWriter, r *http.Request) {
 		navMetadata, _ := h.store.GetNavMetadata(user.ID, nsfw)
 		v.Set("countUnread", navMetadata.CountUnread)
 		v.Set("countErrorFeeds", navMetadata.CountErrorFeeds)
-		response.HTML(w, r, v.Render("webauthn_rename"))
+		v.HTML(w, r, "webauthn_rename")
 		return
 	}
 
@@ -351,7 +356,7 @@ func (h *handler) saveCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.HTMLRedirect(w, r, h.routePath("/settings"))
+	response.HTMLRedirect(w, r, h.routePath("/authentication"))
 }
 
 func (h *handler) deleteCredential(w http.ResponseWriter, r *http.Request) {

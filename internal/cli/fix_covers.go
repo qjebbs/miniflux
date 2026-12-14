@@ -9,7 +9,7 @@ import (
 
 func fixCovers(store *storage.Storage, uid int64) error {
 	q := store.NewEntryQueryBuilder(uid)
-	q.WithStatuses([]string{model.EntryStatusUnread})
+	q.WithStatuses(model.EntryStatusUnread)
 	if err := fixEntries(store, q); err != nil {
 		return err
 	}

@@ -25,6 +25,9 @@ func (s Storage) Begin() (*sql.Tx, error) {
 // (feed_id, hash) pair has a tombstone recording a prior deletion.
 var ErrEntryTombstoned = errors.New("store: entry is tombstoned")
 
+// ErrEntryNotFound is returned when the entry does not exist or belongs to another user.
+var ErrEntryNotFound = errors.New(`store: entry not found`)
+
 // CountAllEntries returns the number of entries for each status in the database.
 func (s *Storage) CountAllEntries() (map[string]int64, error) {
 	rows, err := s.db.Query(`SELECT status, count(*) FROM entries GROUP BY status`)
@@ -52,33 +55,7 @@ func (s *Storage) CountAllEntries() (map[string]int64, error) {
 	return results, nil
 }
 
-// CountUnreadEntries returns the number of unread entries.
-// If nsfw is enabled, it doesn't take nsfw entries into count
-func (s *Storage) CountUnreadEntries(userID int64, nsfw bool) int {
-	builder := s.NewEntryQueryBuilder(userID)
-	builder.WithStatus(model.EntryStatusUnread)
-	builder.WithGloballyVisible()
-	if nsfw {
-		builder.WithoutNSFW()
-	}
-	n, err := builder.CountEntries()
-	if err != nil {
-		slog.Error("Unable to count unread entries",
-			slog.Int64("user_id", userID),
-			slog.Any("error", err),
-		)
-		return 0
-	}
-
-	return n
-}
-
-// NewEntryQueryBuilder returns a new EntryQueryBuilder
-func (s *Storage) NewEntryQueryBuilder(userID int64) *EntryQueryBuilder {
-	return NewEntryQueryBuilder(s, userID)
-}
-
-// UpdateEntryTitleAndContent updates entry content.
+// UpdateEntryTitleAndContent updates entry title and content.
 func (s *Storage) UpdateEntryTitleAndContent(entry *model.Entry) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -143,7 +120,8 @@ func (s *Storage) CreateEntry(tx *sql.Tx, entry *model.Entry) error {
 				reading_time,
 				changed_at,
 				document_vectors,
-				tags
+				tags,
+				language
 			)
 		SELECT
 			$1,
@@ -158,7 +136,8 @@ func (s *Storage) CreateEntry(tx *sql.Tx, entry *model.Entry) error {
 			$10,
 			now(),
 			setweight(to_tsvector($11), 'A') || setweight(to_tsvector($12), 'B'),
-			$13
+			$13,
+			$14
 		WHERE NOT EXISTS (
 			SELECT 1 FROM entry_tombstones WHERE feed_id=$9 AND hash=$2
 		)
@@ -180,6 +159,7 @@ func (s *Storage) CreateEntry(tx *sql.Tx, entry *model.Entry) error {
 		truncatedTitle,
 		truncatedContent,
 		pq.Array(entry.Tags),
+		entry.Language,
 	).Scan(
 		&entry.ID,
 		&entry.Status,
@@ -243,7 +223,8 @@ func (s *Storage) updateEntry(tx *sql.Tx, entry *model.Entry) error {
 			document_vectors = setweight(to_tsvector($7), 'A') || setweight(to_tsvector($8), 'B'),
 			cover_image=$9, 
 			image_count=$10,
-			tags=$14
+			tags=$14,
+			language=$15
 		WHERE
 			user_id=$11 AND feed_id=$12 AND hash=$13
 		RETURNING
@@ -265,6 +246,7 @@ func (s *Storage) updateEntry(tx *sql.Tx, entry *model.Entry) error {
 		entry.FeedID,
 		entry.Hash,
 		pq.Array(entry.Tags),
+		entry.Language,
 	).Scan(&entry.ID)
 	if err != nil {
 		return fmt.Errorf(`store: unable to update entry %q: %v`, entry.URL, err)
@@ -569,18 +551,8 @@ func (s *Storage) SetEntriesStatusAndCountVisible(userID int64, entryIDs []int64
 // SetEntriesStarredStateState updates the starred state for the given list of entries.
 func (s *Storage) SetEntriesStarredState(userID int64, entryIDs []int64, starred bool) error {
 	query := `UPDATE entries SET starred=$1, changed_at=now() WHERE user_id=$2 AND id=ANY($3)`
-	result, err := s.db.Exec(query, starred, userID, pq.Array(entryIDs))
-	if err != nil {
+	if _, err := s.db.Exec(query, starred, userID, pq.Array(entryIDs)); err != nil {
 		return fmt.Errorf(`store: unable to update the starred state %v: %v`, entryIDs, err)
-	}
-
-	count, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf(`store: unable to update these entries %v: %v`, entryIDs, err)
-	}
-
-	if count == 0 {
-		return errors.New(`store: nothing has been updated`)
 	}
 
 	return nil
@@ -666,7 +638,10 @@ func (s *Storage) MarkAllAsReadBeforeDate(userID int64, before time.Time) error 
 	return nil
 }
 
-// MarkGloballyVisibleFeedsAsRead updates all visible user entries to the read status.
+// MarkGloballyVisibleFeedsAsRead marks as read the unread entries that are
+// visible in the global unread view, i.e. those belonging to a feed and a
+// category that are both not hidden globally. If nsfw is enabled, it also
+// excludes entries from NSFW feeds.
 func (s *Storage) MarkGloballyVisibleFeedsAsRead(userID int64, nsfw bool) error {
 	query := `
 		UPDATE
@@ -676,11 +651,13 @@ func (s *Storage) MarkGloballyVisibleFeedsAsRead(userID int64, nsfw bool) error 
 			changed_at=now()
 		FROM
 			feeds
+			JOIN categories ON (categories.id = feeds.category_id)
 		WHERE
 			entries.feed_id = feeds.id
 			AND entries.user_id=$2
 			AND entries.status=$3
-			AND NOT feeds.hide_globally
+			AND feeds.hide_globally IS FALSE
+			AND categories.hide_globally IS FALSE
 	`
 	if nsfw {
 		query += " AND NOT feeds.nsfw"
@@ -763,36 +740,62 @@ func (s *Storage) MarkCategoryAsRead(userID, categoryID int64, before time.Time)
 	return nil
 }
 
-// EntryShareCode returns the share code of the provided entry.
-// It generates a new one if not already defined.
-func (s *Storage) EntryShareCode(userID int64, entryID int64) (shareCode string, err error) {
-	query := `SELECT share_code FROM entries WHERE user_id=$1 AND id=$2`
-	err = s.db.QueryRow(query, userID, entryID).Scan(&shareCode)
-	if err != nil {
-		err = fmt.Errorf(`store: unable to get share code for entry #%d: %v`, entryID, err)
+// EntryShareCode returns the entry share code, generating one if needed, and whether it was created.
+func (s *Storage) EntryShareCode(userID int64, entryID int64) (shareCode string, created bool, err error) {
+	// A single statement keeps concurrent calls from overwriting each other's code.
+	query := `
+		UPDATE
+			entries
+		SET
+			share_code = CASE WHEN share_code = '' THEN $1 ELSE share_code END,
+			changed_at = CASE WHEN share_code = '' THEN now() ELSE changed_at END
+		WHERE
+			user_id=$2 AND
+			id=$3
+		RETURNING
+			share_code
+	`
+	newShareCode := crypto.GenerateRandomStringHex(20)
+	err = s.db.QueryRow(query, newShareCode, userID, entryID).Scan(&shareCode)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrEntryNotFound
+		return
+	} else if err != nil {
+		err = fmt.Errorf(`store: unable to set share code for entry #%d: %v`, entryID, err)
 		return
 	}
 
-	if shareCode == "" {
-		shareCode = crypto.GenerateRandomStringHex(20)
-
-		query = `UPDATE entries SET share_code = $1 WHERE user_id=$2 AND id=$3`
-		_, err = s.db.Exec(query, shareCode, userID, entryID)
-		if err != nil {
-			err = fmt.Errorf(`store: unable to set share code for entry #%d: %v`, entryID, err)
-			return
-		}
-	}
-
+	created = shareCode == newShareCode
 	return
 }
 
 // UnshareEntry removes the share code for the given entry.
 func (s *Storage) UnshareEntry(userID int64, entryID int64) (err error) {
-	query := `UPDATE entries SET share_code='' WHERE user_id=$1 AND id=$2`
-	_, err = s.db.Exec(query, userID, entryID)
+	query := `
+		UPDATE
+			entries
+		SET
+			share_code = '',
+			changed_at = CASE WHEN share_code <> '' THEN now() ELSE changed_at END
+		WHERE
+			user_id=$1 AND
+			id=$2
+	`
+	result, err := s.db.Exec(query, userID, entryID)
 	if err != nil {
 		err = fmt.Errorf(`store: unable to remove share code for entry #%d: %v`, entryID, err)
+		return
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		err = fmt.Errorf(`store: unable to remove share code for entry #%d: %v`, entryID, err)
+		return
+	}
+
+	if count == 0 {
+		err = ErrEntryNotFound
+		return
 	}
 	return
 }

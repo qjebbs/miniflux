@@ -47,24 +47,25 @@ func (h *handler) submitEntry(w http.ResponseWriter, r *http.Request) {
 	v.Set("feeds", feeds)
 	v.Set("categories", categories)
 	v.Set("user", user)
-	v.Set("countUnread", h.store.CountUnreadEntries(user.ID, nsfw))
+	navMetadata, _ := h.store.GetNavMetadata(user.ID, nsfw)
+	v.Set("countUnread", navMetadata.CountUnread)
 	v.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID, nsfw))
 	v.Set("defaultUserAgent", config.Opts.HTTPClientUserAgent())
 
 	if err := entryForm.Validate(); err != nil {
 		v.Set("errorMessage", err.Translate(user.Language))
-		response.HTML(w, r, v.Render("add_entry"))
+		v.HTML(w, r, "add_entry")
 		return
 	}
 
 	entry, err := scraper.FetchEntry(user, entryForm.URL, "", entryForm.UserAgent, entryForm.Cookies)
 	if err != nil {
 		v.Set("errorMessage", err.Error())
-		response.HTML(w, r, v.Render("add_entry"))
+		v.HTML(w, r, "add_entry")
 		return
 	}
 
 	entryForm.Title = entry.Title
 	entryForm.Content = entry.Content
-	response.HTML(w, r, v.Render("edit_entry"))
+	v.HTML(w, r, "edit_entry")
 }

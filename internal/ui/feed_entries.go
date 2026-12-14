@@ -32,22 +32,39 @@ func (h *handler) showFeedEntriesPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	offset := request.QueryIntParam(r, "offset", 0)
-	builder := h.store.NewEntryQueryBuilder(user.ID)
-	builder.WithFeedID(feed.ID)
-	builder.WithStatus(model.EntryStatusUnread)
-	builder.WithSorting(user.EntryOrder, user.EntryDirection)
-	builder.WithSorting("id", user.EntryDirection)
-	builder.WithOffset(offset)
-	builder.WithLimit(user.EntriesPerPage)
-	builder.WithoutContent()
 
-	entries, count, err := builder.GetEntriesWithCount()
+	nsfw := request.IsNSFWEnabled(r)
+
+	unreadEntries := func(offset int) (model.Entries, int, error) {
+		return h.store.NewEntryQueryBuilder(user.ID).
+			WithFeedID(feed.ID).
+			WithStatuses(model.EntryStatusUnread).
+			WithSorting(user.EntryOrder, user.EntryDirection).
+			WithSorting("id", user.EntryDirection).
+			WithOffset(offset).
+			WithLimit(user.EntriesPerPage).
+			WithoutContent().
+			WithOptionalNSFWFilter(nsfw).
+			GetEntriesWithCount()
+	}
+
+	entries, count, err := unreadEntries(offset)
 	if err != nil {
 		response.HTMLServerError(w, r, err)
 		return
 	}
 
-	nsfw := request.IsNSFWEnabled(r)
+	// Restart from the first page when marking entries as read leaves the offset past the end.
+	if offset >= count && count > 0 {
+		offset = 0
+
+		entries, count, err = unreadEntries(offset)
+		if err != nil {
+			response.HTMLServerError(w, r, err)
+			return
+		}
+	}
+
 	view := view.New(h.tpl, r)
 	view.Set("feed", feed)
 	view.Set("entries", entries)
@@ -65,5 +82,5 @@ func (h *handler) showFeedEntriesPage(w http.ResponseWriter, r *http.Request) {
 		view.Set("view", feed.View)
 	}
 
-	response.HTML(w, r, view.Render("feed_entries"))
+	view.HTML(w, r, "feed_entries")
 }

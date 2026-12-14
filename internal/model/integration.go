@@ -18,7 +18,7 @@ type Integration struct {
 	InstapaperPassword               string
 	FeverEnabled                     bool
 	FeverUsername                    string
-	FeverToken                       string
+	FeverTokenHash                   []byte
 	GoogleReaderEnabled              bool
 	GoogleReaderUsername             string
 	GoogleReaderPassword             string
@@ -127,4 +127,8 @@ type Integration struct {
 	PushoverDevice                   string
 	PushoverPrefix                   string
 	ArchiveorgEnabled                bool
+	GotifyEnabled                    bool
+	GotifyURL                        string
+	GotifyToken                      string
+	GotifyPriority                   int
 }

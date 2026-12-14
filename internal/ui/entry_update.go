@@ -17,8 +17,7 @@ import (
 	"miniflux.app/v2/internal/reader/sanitizer"
 
 	"miniflux.app/v2/internal/http/request"
-	"miniflux.app/v2/internal/http/response/html"
-	"miniflux.app/v2/internal/http/route"
+	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/ui/form"
 	"miniflux.app/v2/internal/ui/session"
 	"miniflux.app/v2/internal/ui/view"
@@ -27,7 +26,7 @@ import (
 func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 	user, err := h.store.UserByID(request.UserID(r))
 	if err != nil {
-		html.ServerError(w, r, err)
+		response.HTMLServerError(w, r, err)
 		return
 	}
 
@@ -35,7 +34,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 
 	feeds, err := h.store.Feeds(user.ID, false)
 	if err != nil {
-		html.ServerError(w, r, err)
+		response.HTMLServerError(w, r, err)
 		return
 	}
 
@@ -58,7 +57,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 
 	if err := entryForm.ValidateModification(); err != nil {
 		view.Set("errorMessage", err.Translate(user.Language))
-		html.OK(w, r, view.Render("edit_entry"))
+		response.HTML(w, r, view.Render("edit_entry"))
 		return
 	}
 
@@ -87,7 +86,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 					tx.Rollback()
 				}
 				view.Set("errorMessage", err.Error())
-				html.OK(w, r, view.Render("edit_entry"))
+				response.HTML(w, r, view.Render("edit_entry"))
 				return
 			}
 			_ = h.store.ToggleStarred(entry.UserID, entry.ID)
@@ -98,15 +97,15 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 			entry, err = builder.GetEntry()
 			if err != nil {
 				view.Set("errorMessage", err.Error())
-				html.OK(w, r, view.Render("edit_entry"))
+				response.HTML(w, r, view.Render("edit_entry"))
 				return
 			}
 			view.Set("errorMessage", locale.NewLocalizedError("error.entry_existed"))
-			view.Set("errorAction", route.Path(h.router, "editEntry", "entryID", entry.ID))
-			html.OK(w, r, view.Render("edit_entry"))
+			view.Set("errorAction", h.routePath("/entry/%d/edit", entry.ID))
+			response.HTML(w, r, view.Render("edit_entry"))
 			return
 		}
-		html.Redirect(w, r, route.Path(h.router, "readEntry", "entryID", entry.ID))
+		response.HTMLRedirect(w, r, h.routePath("/history/entry/%d", entry.ID))
 		return
 	}
 	// edit entry
@@ -114,12 +113,12 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 	builder.WithEntryID(entryForm.EntryID)
 	entry, err = builder.GetEntry()
 	if err != nil {
-		html.ServerError(w, r, err)
+		response.HTMLServerError(w, r, err)
 		return
 	}
 
 	if entry == nil {
-		html.NotFound(w, r)
+		response.HTMLNotFound(w, r)
 		return
 	}
 
@@ -129,9 +128,9 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 	err = h.store.EditEntry(entryForm.Merge(entry))
 	if err != nil {
 		view.Set("errorMessage", err.Error())
-		html.OK(w, r, view.Render("edit_entry"))
+		response.HTML(w, r, view.Render("edit_entry"))
 		return
 	}
 
-	html.Redirect(w, r, route.Path(h.router, "readEntry", "entryID", entry.ID))
+	response.HTMLRedirect(w, r, h.routePath("/history/entry/%d", entry.ID))
 }

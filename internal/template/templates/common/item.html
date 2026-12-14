@@ -8,20 +8,20 @@
     <header class="item-header" dir="auto">
         <h2 id="entry-title-{{ .ID }}" span class="item-title">
             {{ if ne .entry.Feed.Icon.ExternalIconID "" }}
-                <img src="{{ route "feedIcon" "externalIconID" .entry.Feed.Icon.ExternalIconID }}" width="16" height="16" loading="lazy" alt="{{ .entry.Feed.Title }}">
+                <img src="{{ routePath "/feed-icon/%s" .entry.Feed.Icon.ExternalIconID }}" width="16" height="16" loading="lazy" alt="{{ .entry.Feed.Title }}">
             {{ end }}
             <a target="_blank" data-set-read="{{ .user.MarkReadOnView }}" data-no-request="true" href="{{ .href }}">{{ .entry.Title }}</a>
         </h2>
         {{ if .pageEntriesType }}
             {{ if eq .pageEntriesType "all" }}
-            <span class="category"><a href="{{ route "categoryEntriesAll" "categoryID" .entry.Feed.Category.ID }}">{{ .entry.Feed.Category.Title }}</a></span>
+            <span class="category"><a href="{{ routePath "/category/%d/entries/all" .entry.Feed.Category.ID }}">{{ .entry.Feed.Category.Title }}</a></span>
             {{ else if eq .pageEntriesType "starred" }}
-            <span class="category"><a href="{{ route "categoryEntriesStarred" "categoryID" .entry.Feed.Category.ID }}">{{ .entry.Feed.Category.Title }}</a></span>
+            <span class="category"><a href="{{ routePath "/category/%d/entries/starred" .entry.Feed.Category.ID }}">{{ .entry.Feed.Category.Title }}</a></span>
             {{ else }}
-            <span class="category"><a href="{{ route "categoryEntries" "categoryID" .entry.Feed.Category.ID }}">{{ .entry.Feed.Category.Title }}</a></span>
+            <span class="category"><a href="{{ routePath "/category/%d/entries" .entry.Feed.Category.ID }}">{{ .entry.Feed.Category.Title }}</a></span>
             {{ end }}
         {{ else }}
-        <span class="category"><a href="{{ route "categoryEntries" "categoryID" .entry.Feed.Category.ID }}">{{ .entry.Feed.Category.Title }}</a></span>
+        <span class="category"><a href="{{ routePath "/category/%d/entries" .entry.Feed.Category.ID }}">{{ .entry.Feed.Category.Title }}</a></span>
         {{ end }}
     </header>
     {{ template "item_meta" . }}

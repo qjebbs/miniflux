@@ -12,7 +12,7 @@ import (
 	"miniflux.app/v2/internal/reader/scraper"
 
 	"miniflux.app/v2/internal/http/request"
-	"miniflux.app/v2/internal/http/response/html"
+	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/ui/form"
 	"miniflux.app/v2/internal/ui/session"
 	"miniflux.app/v2/internal/ui/view"
@@ -25,13 +25,13 @@ func (h *handler) submitEntry(w http.ResponseWriter, r *http.Request) {
 
 	user, err := h.store.UserByID(request.UserID(r))
 	if err != nil {
-		html.ServerError(w, r, err)
+		response.HTMLServerError(w, r, err)
 		return
 	}
 
 	feeds, err := h.store.Feeds(user.ID, false)
 	if err != nil {
-		html.ServerError(w, r, err)
+		response.HTMLServerError(w, r, err)
 		return
 	}
 	categories := make(model.Categories, 0)
@@ -55,18 +55,18 @@ func (h *handler) submitEntry(w http.ResponseWriter, r *http.Request) {
 
 	if err := entryForm.Validate(); err != nil {
 		v.Set("errorMessage", err.Translate(user.Language))
-		html.OK(w, r, v.Render("add_entry"))
+		response.HTML(w, r, v.Render("add_entry"))
 		return
 	}
 
 	entry, err := scraper.FetchEntry(user, entryForm.URL, "", entryForm.UserAgent, entryForm.Cookies)
 	if err != nil {
 		v.Set("errorMessage", err.Error())
-		html.OK(w, r, v.Render("add_entry"))
+		response.HTML(w, r, v.Render("add_entry"))
 		return
 	}
 
 	entryForm.Title = entry.Title
 	entryForm.Content = entry.Content
-	html.OK(w, r, v.Render("edit_entry"))
+	response.HTML(w, r, v.Render("edit_entry"))
 }

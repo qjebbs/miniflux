@@ -8,7 +8,7 @@ import (
 	"net/http"
 
 	"miniflux.app/v2/internal/http/request"
-	"miniflux.app/v2/internal/http/response/json"
+	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/ui/session"
 )
 
@@ -19,5 +19,5 @@ func (h *handler) toggleNSFW(w http.ResponseWriter, r *http.Request) {
 	} else {
 		sess.SetNSFW("hide")
 	}
-	json.OK(w, r, "OK")
+	response.JSON(w, r, "OK")
 }

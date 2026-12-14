@@ -27,7 +27,7 @@
                 "view" $.view
                 "hasSaveEntry" $.hasSaveEntry 
                 "pageEntriesType" $.pageEntriesType 
-                "href" (route "starredEntry" "entryID" .ID)
+                "href" (routePath "/starred/entry/%d" .ID)
         }}
         {{ end }}
     </div>

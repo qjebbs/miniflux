@@ -21,13 +21,13 @@
         </div>
         <li class="list-body">
             <ul class="list-item">
-                <a href="{{ route "unread" }}">
+                <a href="{{ routePath "/unread" }}">
                     <span class="title">{{ t "page.stat.articles.unread" }}</span>
                     <span class="count">{{ .countUnread }}</span>
                 </a>
             </ul>
             <ul class="list-item">
-                    <a href="{{ route "starred" }}">
+                    <a href="{{ routePath "/starred" }}">
                     <span class="title">{{ t "page.stat.articles.starred" }}</span>
                     <span class="count">{{ .countStarred }}</span>
                 </a>
@@ -41,7 +41,7 @@
         <li class="list-body">
             {{ range .unreadByCategory }}
             <ul class="list-item">
-                    <a href="{{ route "categoryEntries" "categoryID" .Category.ID }}">
+                    <a href="{{ routePath "/category/%d/entries" .Category.ID }}">
                         <span class="title">{{ .Category.Title }}</span>
                     <span class="count">{{ .Count }}</span>
                 </a>
@@ -60,10 +60,10 @@
         <li class="list-body">
             {{ range .unreadByFeed }}
             <ul class="list-item">
-                <a href="{{ route "feedEntries" "feedID" .Feed.ID }}">
+                <a href="{{ routePath "/feed/%d/entries" .Feed.ID }}">
                     <span class="title">
                         {{ if and (.Feed.Icon) (gt .Feed.Icon.IconID 0) }}
-                            <img src="{{ route "feedIcon" "externalIconID" .Feed.Icon.ExternalIconID }}" width="16" height="16" loading="lazy" alt="{{ .Feed.Title }}">
+                            <img src="{{ routePath "/feed-icon/%s" .Feed.Icon.ExternalIconID }}" width="16" height="16" loading="lazy" alt="{{ .Feed.Title }}">
                         {{ end }}
                         {{ .Feed.Title }}
                     </span>
@@ -84,7 +84,7 @@
         <li class="list-body">
             {{ range .starredByCategory }}
             <ul class="list-item">
-                    <a href="{{ route "categoryEntriesStarred" "categoryID" .Category.ID }}">
+                    <a href="{{ routePath "/category/%d/entries/starred" .Category.ID }}">
                         <span class="title">{{ .Category.Title }}</span>
                     <span class="count">{{ .Count }}</span>
                 </a>
@@ -103,10 +103,10 @@
         <li class="list-body">
             {{ range .starredByFeed }}
             <ul class="list-item">
-                <a href="{{ route "feedEntriesStarred" "feedID" .Feed.ID }}">
+                <a href="{{ routePath "/feed/%d/entries/starred" .Feed.ID }}">
                     <span class="title">
                         {{ if and (.Feed.Icon) (gt .Feed.Icon.IconID 0) }}
-                            <img src="{{ route "feedIcon" "externalIconID" .Feed.Icon.ExternalIconID }}" width="16" height="16" loading="lazy" alt="{{ .Feed.Title }}">
+                            <img src="{{ routePath "/feed-icon/%s" .Feed.Icon.ExternalIconID }}" width="16" height="16" loading="lazy" alt="{{ .Feed.Title }}">
                         {{ end }}
                         {{ .Feed.Title }}
                     </span>

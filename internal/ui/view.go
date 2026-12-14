@@ -9,7 +9,7 @@ import (
 	"net/http"
 
 	"miniflux.app/v2/internal/http/request"
-	"miniflux.app/v2/internal/http/response/json"
+	"miniflux.app/v2/internal/http/response"
 )
 
 type viewUpdateRequest struct {
@@ -21,15 +21,15 @@ func (h *handler) updateFeedView(w http.ResponseWriter, r *http.Request) {
 
 	var v viewUpdateRequest
 	if err := json_parser.NewDecoder(r.Body).Decode(&v); err != nil {
-		json.BadRequest(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 	if err := h.store.UpdateFeedView(request.UserID(r), feedID, v.View); err != nil {
-		json.ServerError(w, r, err)
+		response.JSONServerError(w, r, err)
 		return
 	}
 
-	json.OK(w, r, "OK")
+	response.JSON(w, r, "OK")
 }
 
 func (h *handler) updateCategoryView(w http.ResponseWriter, r *http.Request) {
@@ -37,13 +37,13 @@ func (h *handler) updateCategoryView(w http.ResponseWriter, r *http.Request) {
 
 	var v viewUpdateRequest
 	if err := json_parser.NewDecoder(r.Body).Decode(&v); err != nil {
-		json.BadRequest(w, r, err)
+		response.JSONBadRequest(w, r, err)
 		return
 	}
 	if err := h.store.UpdateCategoryView(request.UserID(r), categoryID, v.View); err != nil {
-		json.ServerError(w, r, err)
+		response.JSONServerError(w, r, err)
 		return
 	}
 
-	json.OK(w, r, "OK")
+	response.JSON(w, r, "OK")
 }

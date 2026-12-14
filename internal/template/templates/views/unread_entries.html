@@ -24,8 +24,8 @@
                 <button
                     class="page-button"
                     data-confirm="true"
-                    data-url="{{ route "markAllAsRead" }}"
-                    data-redirect-url="{{ route "unread" }}"
+                    data-url="{{ routePath "/mark-all-as-read" }}"
+                    data-redirect-url="{{ routePath "/unread" }}"
                     data-label-question="{{ t "confirm.question" }}"
                     data-label-yes="{{ t "confirm.yes" }}"
                     data-label-no="{{ t "confirm.no" }}"
@@ -54,7 +54,7 @@
                 "view" $.view
                 "hasSaveEntry" $.hasSaveEntry 
                 "pageEntriesType" $.pageEntriesType 
-                "href" (route "unreadEntry" "entryID" .ID)
+                "href" (routePath "/unread/entry/%d" .ID)
         }}
         {{ end }}
     </div>

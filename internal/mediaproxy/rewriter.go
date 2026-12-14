@@ -4,28 +4,27 @@
 package mediaproxy // import "miniflux.app/v2/internal/mediaproxy"
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 
 	"miniflux.app/v2/internal/config"
 	"miniflux.app/v2/internal/reader/sanitizer"
-	"miniflux.app/v2/internal/urllib"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/gorilla/mux"
 )
 
-type urlProxyRewriter func(router *mux.Router, url string) string
+type urlProxyRewriter func(url string) string
 
-func RewriteDocumentWithRelativeProxyURL(router *mux.Router, htmlDocument string) string {
-	return genericProxyRewriter(router, ProxifyRelativeURL, htmlDocument)
+func RewriteDocumentWithRelativeProxyURL(htmlDocument string) string {
+	return genericProxyRewriter(ProxifyRelativeURL, htmlDocument)
 }
 
-func RewriteDocumentWithAbsoluteProxyURL(router *mux.Router, htmlDocument string) string {
-	return genericProxyRewriter(router, ProxifyAbsoluteURL, htmlDocument)
+func RewriteDocumentWithAbsoluteProxyURL(htmlDocument string) string {
+	return genericProxyRewriter(ProxifyAbsoluteURL, htmlDocument)
 }
 
-func genericProxyRewriter(router *mux.Router, proxifyFunction urlProxyRewriter, htmlDocument string) string {
+func genericProxyRewriter(proxifyFunction urlProxyRewriter, htmlDocument string) string {
 	proxyOption := config.Opts.MediaProxyMode()
 	if proxyOption == "none" {
 		return htmlDocument
@@ -41,7 +40,7 @@ func genericProxyRewriter(router *mux.Router, proxifyFunction urlProxyRewriter, 
 		case "image":
 			doc.Find("img, picture source").Each(func(i int, img *goquery.Selection) {
 				if srcAttrValue, ok := img.Attr("src"); ok {
-					purl := proxifyFunction(router, srcAttrValue)
+					purl := proxifyFunction(srcAttrValue)
 					if shouldProxifyURL(srcAttrValue, proxyOption) {
 						img.SetAttr("src", purl)
 					} else {
@@ -57,7 +56,7 @@ func genericProxyRewriter(router *mux.Router, proxifyFunction urlProxyRewriter, 
 				}
 
 				if srcsetAttrValue, ok := img.Attr("srcset"); ok {
-					proxifySourceSet(img, router, proxifyFunction, proxyOption, srcsetAttrValue)
+					proxifySourceSet(img, proxifyFunction, proxyOption, srcsetAttrValue)
 				}
 			})
 
@@ -65,7 +64,7 @@ func genericProxyRewriter(router *mux.Router, proxifyFunction urlProxyRewriter, 
 				doc.Find("video").Each(func(i int, video *goquery.Selection) {
 					if posterAttrValue, ok := video.Attr("poster"); ok {
 						if shouldProxifyURL(posterAttrValue, proxyOption) {
-							video.SetAttr("poster", proxifyFunction(router, posterAttrValue))
+							video.SetAttr("poster", proxifyFunction(posterAttrValue))
 						}
 					}
 				})
@@ -75,7 +74,7 @@ func genericProxyRewriter(router *mux.Router, proxifyFunction urlProxyRewriter, 
 			doc.Find("audio, audio source").Each(func(i int, audio *goquery.Selection) {
 				if srcAttrValue, ok := audio.Attr("src"); ok {
 					if shouldProxifyURL(srcAttrValue, proxyOption) {
-						audio.SetAttr("src", proxifyFunction(router, srcAttrValue))
+						audio.SetAttr("src", proxifyFunction(srcAttrValue))
 					}
 				}
 			})
@@ -84,13 +83,13 @@ func genericProxyRewriter(router *mux.Router, proxifyFunction urlProxyRewriter, 
 			doc.Find("video, video source").Each(func(i int, video *goquery.Selection) {
 				if srcAttrValue, ok := video.Attr("src"); ok {
 					if shouldProxifyURL(srcAttrValue, proxyOption) {
-						video.SetAttr("src", proxifyFunction(router, srcAttrValue))
+						video.SetAttr("src", proxifyFunction(srcAttrValue))
 					}
 				}
 
 				if posterAttrValue, ok := video.Attr("poster"); ok {
 					if shouldProxifyURL(posterAttrValue, proxyOption) {
-						video.SetAttr("poster", proxifyFunction(router, posterAttrValue))
+						video.SetAttr("poster", proxifyFunction(posterAttrValue))
 					}
 				}
 			})
@@ -105,12 +104,12 @@ func genericProxyRewriter(router *mux.Router, proxifyFunction urlProxyRewriter, 
 	return output
 }
 
-func proxifySourceSet(element *goquery.Selection, router *mux.Router, proxifyFunction urlProxyRewriter, proxyOption, srcsetAttrValue string) {
+func proxifySourceSet(element *goquery.Selection, proxifyFunction urlProxyRewriter, proxyOption, srcsetAttrValue string) {
 	imageCandidates := sanitizer.ParseSrcSetAttribute(srcsetAttrValue)
 
 	for _, imageCandidate := range imageCandidates {
 		if shouldProxifyURL(imageCandidate.ImageURL, proxyOption) {
-			imageCandidate.ImageURL = proxifyFunction(router, imageCandidate.ImageURL)
+			imageCandidate.ImageURL = proxifyFunction(imageCandidate.ImageURL)
 		}
 	}
 
@@ -119,14 +118,15 @@ func proxifySourceSet(element *goquery.Selection, router *mux.Router, proxifyFun
 
 // shouldProxifyURL checks if the media URL should be proxified based on the media proxy option and URL scheme.
 func shouldProxifyURL(mediaURL, mediaProxyOption string) bool {
+	parsedURL, err := url.Parse(mediaURL)
+	if err != nil || !parsedURL.IsAbs() || parsedURL.Host == "" {
+		return false
+	}
+
 	switch {
-	case mediaURL == "":
-		return false
-	case strings.HasPrefix(mediaURL, "data:"):
-		return false
-	case mediaProxyOption == "all":
+	case mediaProxyOption == "all" && (strings.EqualFold(parsedURL.Scheme, "http") || strings.EqualFold(parsedURL.Scheme, "https")):
 		return true
-	case mediaProxyOption != "none" && !urllib.IsHTTPS(mediaURL):
+	case mediaProxyOption != "none" && strings.EqualFold(parsedURL.Scheme, "http"):
 		return true
 	default:
 		return false
@@ -138,6 +138,8 @@ func ShouldProxifyURLWithMimeType(mediaURL, mediaMimeType, mediaProxyOption stri
 	if !shouldProxifyURL(mediaURL, mediaProxyOption) {
 		return false
 	}
+
+	mediaMimeType = strings.ToLower(mediaMimeType)
 
 	for _, mediaType := range mediaProxyResourceTypes {
 		if strings.HasPrefix(mediaMimeType, mediaType+"/") {

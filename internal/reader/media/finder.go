@@ -103,7 +103,7 @@ func ParseDocument(entry *model.Entry) ([]string, error) {
 			if href == "" || strings.HasPrefix(href, "data:") {
 				return
 			}
-			href, err = urllib.AbsoluteURL(entry.URL, href)
+			href, err = urllib.ResolveToAbsoluteURL(entry.URL, href)
 			if err != nil {
 				return
 			}

@@ -9,27 +9,25 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"miniflux.app/v2/internal/config"
 	"miniflux.app/v2/internal/crypto"
 	"miniflux.app/v2/internal/http/cookie"
 	"miniflux.app/v2/internal/http/request"
-	"miniflux.app/v2/internal/http/response/html"
-	"miniflux.app/v2/internal/http/route"
+	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/model"
 	"miniflux.app/v2/internal/storage"
 	"miniflux.app/v2/internal/ui/session"
-
-	"github.com/gorilla/mux"
 )
 
 type middleware struct {
-	router *mux.Router
-	store  *storage.Storage
+	basePath string
+	store    *storage.Storage
 }
 
-func newMiddleware(router *mux.Router, store *storage.Storage) *middleware {
-	return &middleware{router, store}
+func newMiddleware(basePath string, store *storage.Storage) *middleware {
+	return &middleware{basePath, store}
 }
 
 func (m *middleware) handleUserSession(next http.Handler) http.Handler {
@@ -37,17 +35,17 @@ func (m *middleware) handleUserSession(next http.Handler) http.Handler {
 		session := m.getUserSessionFromCookie(r)
 
 		if session == nil {
-			if m.isPublicRoute(r) {
+			if isPublicRoute(r) {
 				next.ServeHTTP(w, r)
 			} else {
 				slog.Debug("Redirecting to login page because no user session has been found",
 					slog.String("url", r.RequestURI),
 				)
-				loginURL, _ := url.Parse(route.Path(m.router, "login"))
+				loginURL, _ := url.Parse(m.basePath + "/")
 				values := loginURL.Query()
 				values.Set("redirect_url", r.RequestURI)
 				loginURL.RawQuery = values.Encode()
-				html.Redirect(w, r, loginURL.String())
+				response.HTMLRedirect(w, r, loginURL.String())
 			}
 		} else {
 			slog.Debug("User session found",
@@ -68,9 +66,7 @@ func (m *middleware) handleUserSession(next http.Handler) http.Handler {
 
 func (m *middleware) handleAppSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if mux.CurrentRoute(r).GetName() == "feedIcon" {
-			// Skip app session handling for the feed icon route to avoid unnecessary session creation
-			// when fetching feed icons.
+		if isStaticAssetRoute(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -86,14 +82,14 @@ func (m *middleware) handleAppSession(next http.Handler) http.Handler {
 				)
 				session, err = m.store.CreateAppSessionWithUserPrefs(userID)
 				if err != nil {
-					html.ServerError(w, r, err)
+					response.HTMLServerError(w, r, err)
 					return
 				}
 			} else {
 				slog.Debug("App session not found, creating a new one")
 				session, err = m.store.CreateAppSession()
 				if err != nil {
-					html.ServerError(w, r, err)
+					response.HTMLServerError(w, r, err)
 					return
 				}
 			}
@@ -108,16 +104,14 @@ func (m *middleware) handleAppSession(next http.Handler) http.Handler {
 			if !crypto.ConstantTimeCmp(session.Data.CSRF, formValue) && !crypto.ConstantTimeCmp(session.Data.CSRF, headerValue) {
 				slog.Warn("Invalid or missing CSRF token",
 					slog.String("url", r.RequestURI),
-					slog.String("form_csrf", formValue),
-					slog.String("header_csrf", headerValue),
 				)
 
-				if mux.CurrentRoute(r).GetName() == "checkLogin" {
-					html.Redirect(w, r, route.Path(m.router, "login"))
+				if r.URL.Path == "/login" {
+					response.HTMLRedirect(w, r, m.basePath+"/")
 					return
 				}
 
-				html.BadRequest(w, r, errors.New("invalid or missing CSRF"))
+				response.HTMLBadRequest(w, r, errors.New("invalid or missing CSRF"))
 				return
 			}
 		}
@@ -147,7 +141,6 @@ func (m *middleware) getAppSessionValueFromCookie(r *http.Request) *model.Sessio
 	session, err := m.store.AppSession(cookieValue)
 	if err != nil {
 		slog.Debug("Unable to fetch app session from the database; another session will be created",
-			slog.String("cookie_value", cookieValue),
 			slog.Any("error", err),
 		)
 		return nil
@@ -156,30 +149,42 @@ func (m *middleware) getAppSessionValueFromCookie(r *http.Request) *model.Sessio
 	return session
 }
 
-func (m *middleware) isPublicRoute(r *http.Request) bool {
-	route := mux.CurrentRoute(r)
-	switch route.GetName() {
-	case "login",
-		"checkLogin",
-		"stylesheet",
-		"javascript",
-		"oauth2Redirect",
-		"oauth2Callback",
-		"appIcon",
-		"feedIcon",
-		"favicon",
-		"webManifest",
-		"robots",
-		"sharedEntry",
-		"healthcheck",
-		"offline",
-		"proxy",
-		"webauthnLoginBegin",
-		"webauthnLoginFinish":
+// isStaticAssetRoute checks if the request path corresponds to a static
+// asset route that does not require an app session.
+func isStaticAssetRoute(r *http.Request) bool {
+	path := r.URL.Path
+
+	switch path {
+	case "/favicon.ico", "/robots.txt":
 		return true
-	default:
-		return false
 	}
+
+	return strings.HasPrefix(path, "/stylesheets/") ||
+		strings.HasPrefix(path, "/js/") ||
+		strings.HasPrefix(path, "/icon/") ||
+		strings.HasPrefix(path, "/feed-icon/")
+}
+
+// isPublicRoute checks if the request path corresponds to a route that
+// does not require authentication. The path is expected to have the base
+// path already stripped.
+func isPublicRoute(r *http.Request) bool {
+	if isStaticAssetRoute(r) {
+		return true
+	}
+
+	path := r.URL.Path
+
+	switch path {
+	case "/", "/login", "/manifest.json",
+		"/healthcheck", "/offline",
+		"/webauthn/login/begin", "/webauthn/login/finish":
+		return true
+	}
+
+	return strings.HasPrefix(path, "/oauth2/") && (strings.HasSuffix(path, "/redirect") || strings.HasSuffix(path, "/callback")) ||
+		strings.HasPrefix(path, "/share/") ||
+		strings.HasPrefix(path, "/proxy/")
 }
 
 func (m *middleware) getUserSessionFromCookie(r *http.Request) *model.UserSession {
@@ -191,7 +196,6 @@ func (m *middleware) getUserSessionFromCookie(r *http.Request) *model.UserSessio
 	session, err := m.store.UserSessionByToken(cookieValue)
 	if err != nil {
 		slog.Error("Unable to fetch user session from the database",
-			slog.String("cookie_value", cookieValue),
 			slog.Any("error", err),
 		)
 		return nil
@@ -207,6 +211,19 @@ func (m *middleware) handleAuthProxy(next http.Handler) http.Handler {
 			return
 		}
 
+		remoteIP := request.FindRemoteIP(r)
+		trustedNetworks := config.Opts.TrustedReverseProxyNetworks()
+		if !request.IsTrustedIP(remoteIP, trustedNetworks) {
+			slog.Warn("[AuthProxy] Rejecting authentication request from untrusted proxy",
+				slog.String("remote_ip", remoteIP),
+				slog.String("client_ip", request.ClientIP(r)),
+				slog.String("user_agent", r.UserAgent()),
+				slog.Any("trusted_networks", trustedNetworks),
+			)
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		username := r.Header.Get(config.Opts.AuthProxyHeader())
 		if username == "" {
 			next.ServeHTTP(w, r)
@@ -216,13 +233,14 @@ func (m *middleware) handleAuthProxy(next http.Handler) http.Handler {
 		clientIP := request.ClientIP(r)
 		slog.Debug("[AuthProxy] Received authenticated requested",
 			slog.String("client_ip", clientIP),
+			slog.String("remote_ip", remoteIP),
 			slog.String("user_agent", r.UserAgent()),
 			slog.String("username", username),
 		)
 
 		user, err := m.store.UserByUsername(username)
 		if err != nil {
-			html.ServerError(w, r, err)
+			response.HTMLServerError(w, r, err)
 			return
 		}
 
@@ -231,28 +249,30 @@ func (m *middleware) handleAuthProxy(next http.Handler) http.Handler {
 				slog.Debug("[AuthProxy] User doesn't exist and user creation is not allowed",
 					slog.Bool("authentication_failed", true),
 					slog.String("client_ip", clientIP),
+					slog.String("remote_ip", remoteIP),
 					slog.String("user_agent", r.UserAgent()),
 					slog.String("username", username),
 				)
-				html.Forbidden(w, r)
+				response.HTMLForbidden(w, r)
 				return
 			}
 
 			if user, err = m.store.CreateUser(&model.UserCreationRequest{Username: username}); err != nil {
-				html.ServerError(w, r, err)
+				response.HTMLServerError(w, r, err)
 				return
 			}
 		}
 
 		sessionToken, _, err := m.store.CreateUserSessionFromUsername(user.Username, r.UserAgent(), clientIP)
 		if err != nil {
-			html.ServerError(w, r, err)
+			response.HTMLServerError(w, r, err)
 			return
 		}
 
 		slog.Info("[AuthProxy] User authenticated successfully",
 			slog.Bool("authentication_successful", true),
 			slog.String("client_ip", clientIP),
+			slog.String("remote_ip", remoteIP),
 			slog.String("user_agent", r.UserAgent()),
 			slog.Int64("user_id", user.ID),
 			slog.String("username", user.Username),
@@ -271,6 +291,6 @@ func (m *middleware) handleAuthProxy(next http.Handler) http.Handler {
 			config.Opts.BasePath(),
 		))
 
-		html.Redirect(w, r, route.Path(m.router, user.DefaultHomePage))
+		response.HTMLRedirect(w, r, m.basePath+"/"+user.DefaultHomePage)
 	})
 }

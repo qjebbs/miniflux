@@ -21,7 +21,8 @@ import (
 	"miniflux.app/v2/internal/filesystem"
 	"miniflux.app/v2/internal/http/request"
 	"miniflux.app/v2/internal/http/response"
-	"miniflux.app/v2/internal/http/response/html"
+
+	"miniflux.app/v2/internal/reader/fetcher"
 	"miniflux.app/v2/internal/reader/media"
 )
 
@@ -34,20 +35,20 @@ func (h *handler) mediaProxy(w http.ResponseWriter, r *http.Request) {
 
 	encodedURL := request.RouteStringParam(r, "encodedURL")
 	if encodedURL == "" {
-		html.BadRequest(w, r, errors.New("no URL provided"))
+		response.HTMLBadRequest(w, r, errors.New("no URL provided"))
 		return
 	}
 
 	encodedDigest := request.RouteStringParam(r, "encodedDigest")
 	decodedDigest, err := base64.URLEncoding.DecodeString(encodedDigest)
 	if err != nil {
-		html.BadRequest(w, r, errors.New("unable to decode this digest"))
+		response.HTMLBadRequest(w, r, errors.New("unable to decode this digest"))
 		return
 	}
 
 	decodedURL, err := base64.URLEncoding.DecodeString(encodedURL)
 	if err != nil {
-		html.BadRequest(w, r, errors.New("unable to decode this URL"))
+		response.HTMLBadRequest(w, r, errors.New("unable to decode this URL"))
 		return
 	}
 
@@ -56,32 +57,33 @@ func (h *handler) mediaProxy(w http.ResponseWriter, r *http.Request) {
 	expectedMAC := mac.Sum(nil)
 
 	if !hmac.Equal(decodedDigest, expectedMAC) {
-		html.Forbidden(w, r)
+		response.HTMLForbidden(w, r)
 		return
 	}
 
 	parsedMediaURL, err := url.Parse(string(decodedURL))
 	if err != nil {
-		html.BadRequest(w, r, errors.New("invalid URL provided"))
+		response.HTMLBadRequest(w, r, errors.New("invalid URL provided"))
 		return
 	}
 
 	if parsedMediaURL.Scheme != "http" && parsedMediaURL.Scheme != "https" {
-		html.BadRequest(w, r, errors.New("invalid URL provided"))
+		response.HTMLBadRequest(w, r, errors.New("invalid URL provided"))
 		return
 	}
 
 	if parsedMediaURL.Host == "" {
-		html.BadRequest(w, r, errors.New("invalid URL provided"))
+		response.HTMLBadRequest(w, r, errors.New("invalid URL provided"))
 		return
 	}
 
 	if !parsedMediaURL.IsAbs() {
-		html.BadRequest(w, r, errors.New("invalid URL provided"))
+		response.HTMLBadRequest(w, r, errors.New("invalid URL provided"))
 		return
 	}
 
 	mediaURL := string(decodedURL)
+
 	slog.Debug("MediaProxy: Fetching remote resource",
 		slog.String("media_url", mediaURL),
 	)
@@ -93,9 +95,9 @@ func (h *handler) mediaProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.Content != nil {
 		slog.Debug(`proxy from database`, slog.String("media_url", mediaURL))
-		response.New(w, r).WithCaching(etag, 72*time.Hour, func(b *response.Builder) {
+		response.NewBuilder(w, r).WithCaching(etag, 72*time.Hour, func(b *response.Builder) {
 			b.WithHeader("Content-Type", m.MimeType)
-			b.WithBody(m.Content)
+			b.WithBodyAsBytes(m.Content)
 			b.WithoutCompression()
 			b.Write()
 		})
@@ -112,9 +114,9 @@ func (h *handler) mediaProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		defer file.Close()
 		slog.Debug(`proxy from filesystem`, slog.String("media_url", mediaURL))
-		response.New(w, r).WithCaching(etag, 72*time.Hour, func(b *response.Builder) {
+		response.NewBuilder(w, r).WithCaching(etag, 72*time.Hour, func(b *response.Builder) {
 			b.WithHeader("Content-Type", m.MimeType)
-			b.WithBody(file)
+			b.WithBodyAsReader(file)
 			b.WithoutCompression()
 			b.Write()
 		})
@@ -132,6 +134,15 @@ FETCH:
 	slog.Debug(`fetch and proxy`, slog.String("media_url", mediaURL))
 	resp, err := media.FetchMedia(m, r)
 	if err != nil {
+		if errors.Is(err, fetcher.ErrPrivateNetworkHost) || errors.Is(err, fetcher.ErrHostnameResolution) {
+			slog.Warn("MediaProxy: Refused remote resource",
+				slog.String("media_url", mediaURL),
+				slog.Any("error", err),
+			)
+			response.HTMLForbidden(w, r)
+			return
+		}
+
 		slog.Error("MediaProxy: Unable to initialize HTTP client",
 			slog.String("media_url", mediaURL),
 			slog.Any("error", err),
@@ -146,7 +157,7 @@ FETCH:
 			slog.String("media_url", mediaURL),
 			slog.Int("status_code", resp.StatusCode),
 		)
-		html.RequestedRangeNotSatisfiable(w, r, resp.Header.Get("Content-Range"))
+		response.HTMLRequestedRangeNotSatisfiable(w, r, resp.Header.Get("Content-Range"))
 		return
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
@@ -160,7 +171,7 @@ FETCH:
 		return
 	}
 
-	response.New(w, r).WithCaching(etag, 72*time.Hour, func(b *response.Builder) {
+	response.NewBuilder(w, r).WithCaching(etag, 72*time.Hour, func(b *response.Builder) {
 		b.WithStatus(resp.StatusCode)
 		b.WithHeader("Content-Security-Policy", response.ContentSecurityPolicyForUntrustedContent)
 		b.WithHeader("Content-Type", resp.Header.Get("Content-Type"))
@@ -175,7 +186,7 @@ FETCH:
 				b.WithHeader(responseHeaderName, resp.Header.Get(responseHeaderName))
 			}
 		}
-		b.WithBody(resp.Body)
+		b.WithBodyAsReader(resp.Body)
 		b.WithoutCompression()
 		b.Write()
 	})

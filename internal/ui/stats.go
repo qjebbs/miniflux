@@ -8,7 +8,7 @@ import (
 	"net/http"
 
 	"miniflux.app/v2/internal/http/request"
-	"miniflux.app/v2/internal/http/response/html"
+	"miniflux.app/v2/internal/http/response"
 	"miniflux.app/v2/internal/model"
 	"miniflux.app/v2/internal/ui/session"
 	"miniflux.app/v2/internal/ui/view"
@@ -20,7 +20,7 @@ func (h *handler) showStatPage(w http.ResponseWriter, r *http.Request) {
 
 	user, err := h.store.UserByID(request.UserID(r))
 	if err != nil {
-		html.ServerError(w, r, err)
+		response.HTMLServerError(w, r, err)
 		return
 	}
 
@@ -33,7 +33,7 @@ func (h *handler) showStatPage(w http.ResponseWriter, r *http.Request) {
 	}
 	countUnread, err := builder.CountEntries()
 	if err != nil {
-		html.ServerError(w, r, err)
+		response.HTMLServerError(w, r, err)
 		return
 	}
 
@@ -44,7 +44,7 @@ func (h *handler) showStatPage(w http.ResponseWriter, r *http.Request) {
 	}
 	countStarred, err := builder.CountEntries()
 	if err != nil {
-		html.ServerError(w, r, err)
+		response.HTMLServerError(w, r, err)
 		return
 	}
 
@@ -57,13 +57,13 @@ func (h *handler) showStatPage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		unreadByFeed, err = h.store.UnreadStatByFeed(user.ID, nsfw)
 		if err != nil {
-			html.ServerError(w, r, err)
+			response.HTMLServerError(w, r, err)
 			return
 		}
 
 		unreadByCategory, err = h.store.UnreadStatByCategory(user.ID, nsfw)
 		if err != nil {
-			html.ServerError(w, r, err)
+			response.HTMLServerError(w, r, err)
 			return
 		}
 	}
@@ -73,13 +73,13 @@ func (h *handler) showStatPage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		starredByFeed, err = h.store.StarredStatByFeed(user.ID, nsfw)
 		if err != nil {
-			html.ServerError(w, r, err)
+			response.HTMLServerError(w, r, err)
 			return
 		}
 
 		starredByCategory, err = h.store.StarredStatByCategory(user.ID, nsfw)
 		if err != nil {
-			html.ServerError(w, r, err)
+			response.HTMLServerError(w, r, err)
 			return
 		}
 	}
@@ -95,5 +95,5 @@ func (h *handler) showStatPage(w http.ResponseWriter, r *http.Request) {
 	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID, nsfw))
 	view.Set("hasSaveEntry", h.store.HasSaveEntry(user.ID))
 
-	html.OK(w, r, view.Render("stat"))
+	response.HTML(w, r, view.Render("stat"))
 }

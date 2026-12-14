@@ -4,14 +4,14 @@
         <li class="item-meta-info-title">
             {{ if .pageEntriesType}}
                 {{ if eq .pageEntriesType "all" }}
-                    <a href="{{ route "feedEntriesAll" "feedID" .entry.Feed.ID }}" title="{{ .entry.Feed.SiteURL }}">{{ truncate .entry.Feed.Title 35 }}</a>
+                    <a href="{{ routePath "/feed/%d/entries/all" .entry.Feed.ID }}" title="{{ .entry.Feed.SiteURL }}">{{ truncate .entry.Feed.Title 35 }}</a>
                 {{ else if eq .pageEntriesType "starred" }}
-                    <a href="{{ route "feedEntriesStarred" "feedID" .entry.Feed.ID }}" title="{{ .entry.Feed.SiteURL }}">{{ truncate .entry.Feed.Title 35 }}</a>
+                    <a href="{{ routePath "/feed/%d/entries/starred" .entry.Feed.ID }}" title="{{ .entry.Feed.SiteURL }}">{{ truncate .entry.Feed.Title 35 }}</a>
                 {{ else }}
-                    <a href="{{ route "feedEntries" "feedID" .entry.Feed.ID }}" title="{{ .entry.Feed.SiteURL }}" data-feed-link="true">{{ truncate .entry.Feed.Title 35 }}</a>
+                    <a href="{{ routePath "/feed/%d/entries" .entry.Feed.ID }}" title="{{ .entry.Feed.SiteURL }}" data-feed-link="true">{{ truncate .entry.Feed.Title 35 }}</a>
                 {{ end }}
             {{ else }}
-                <a href="{{ route "feedEntries" "feedID" .entry.Feed.ID }}" title="{{ .entry.Feed.SiteURL }}" data-feed-link="true">{{ truncate .entry.Feed.Title 35 }}</a>
+                <a href="{{ routePath "/feed/%d/entries" .entry.Feed.ID }}" title="{{ .entry.Feed.SiteURL }}" data-feed-link="true">{{ truncate .entry.Feed.Title 35 }}</a>
             {{ end }}
         </li>
         <li class="item-meta-info-timestamp">
@@ -39,7 +39,7 @@
             <button
                 aria-describedby="entry-title-{{ .entry.ID }}"
                 data-toggle-starred="true"
-                data-star-url="{{ route "toggleStarred" "entryID" .entry.ID }}"
+                data-star-url="{{ routePath "/entry/star/%d" .entry.ID }}"
                 data-label-loading="{{ t "entry.state.saving" }}"
                 data-label-star="{{ t "entry.starred.toggle.on" }}"
                 data-label-unstar="{{ t "entry.starred.toggle.off" }}"
@@ -48,7 +48,7 @@
         </li>
         {{ if .entry.ShareCode }}
             <li class="item-meta-icons-share">
-                <a href="{{ route "sharedEntry" "shareCode" .entry.ShareCode }}"
+                <a href="{{ routePath "/share/%s" .entry.ShareCode }}"
                     aria-describedby="entry-title-{{ .entry.ID }}"
                     title="{{ t "entry.shared_entry.title" }}"
                     {{ if $.user.OpenExternalLinksInNewTab }}target="_blank"{{ end }}>{{ icon "share" }}<span class="icon-label">{{ t "entry.shared_entry.label" }}</span></a>
@@ -57,7 +57,7 @@
                 <button
                     aria-describedby="entry-title-{{ .entry.ID }}"
                     data-confirm="true"
-                    data-url="{{ route "unshareEntry" "entryID" .entry.ID }}"
+                    data-url="{{ routePath "/entry/unshare/%d" .entry.ID }}"
                     data-label-question="{{ t "confirm.question" }}"
                     data-label-yes="{{ t "confirm.yes" }}"
                     data-label-no="{{ t "confirm.no" }}"
@@ -70,7 +70,7 @@
                     aria-describedby="entry-title-{{ .entry.ID }}"
                     title="{{ t "entry.save.title" }}"
                     data-save-entry="true"
-                    data-save-url="{{ route "saveEntry" "entryID" .entry.ID }}"
+                    data-save-url="{{ routePath "/entry/save/%d" .entry.ID }}"
                     data-label-loading="{{ t "entry.state.saving" }}"
                     data-label-done="{{ t "entry.save.completed" }}"
                     >{{ icon "save" }}<span class="icon-label">{{ t "entry.save.label" }}</span></button>
